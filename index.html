@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Client Audit Tracker</title>
+<style>
+:root{font:15px system-ui,sans-serif;color:#192b34;background:#f4f6f5;--line:#dce4df;--green:#175746}*{box-sizing:border-box}body{margin:0}header{background:#12392f;color:white;padding:22px max(24px,calc((100vw - 1160px)/2));display:flex;justify-content:space-between;align-items:center;gap:20px}header strong{font-size:19px}header label{display:flex;align-items:center;gap:9px}main{max-width:1208px;margin:auto;padding:36px 24px}nav,.actions,.filters{display:flex;gap:8px;flex-wrap:wrap}nav{border-bottom:1px solid var(--line);padding-bottom:12px}h1{font-size:34px;letter-spacing:-.04em;margin:0}h2{margin-top:0}.heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:30px 0 18px;flex-wrap:wrap}button,input,select,textarea{font:inherit;border:1px solid #aebeb7;border-radius:7px;padding:8px 10px;background:white;color:inherit}button{cursor:pointer}button:hover{border-color:var(--green)}button.primary,nav button[aria-current]{background:var(--green);color:white;border-color:var(--green)}.panel{border:1px solid var(--line);background:white;border-radius:13px;overflow:auto}.filters{padding:14px;border-bottom:1px solid var(--line)}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:13px 14px;border-bottom:1px solid #ebefec;vertical-align:top}th{color:#485b55;font-size:13px;background:#f9fbf9}tr:last-child td{border-bottom:0}.badge{display:inline-block;border-radius:16px;padding:4px 9px;background:#e5f1eb;font-size:13px}.flag{background:#fae6d9;color:#843d20}.stage-2{background:#e2edf8}.stage-3{background:#fff0cc}.stage-4{background:#f1e6fa}.stage-5{background:#f8e1ea}.muted{color:#536761}.empty{padding:24px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}.card{padding:17px}.card strong{display:block;font-size:28px;margin-top:5px}dialog{width:min(460px,calc(100% - 24px));border:1px solid var(--line);border-radius:12px;padding:24px;color:inherit}dialog::backdrop{background:#122f2ab0}form label{display:grid;gap:5px;margin:11px 0}form label:has(input[type=checkbox]){display:flex;align-items:center}textarea{resize:vertical}#feedback{margin:14px 0;color:#173d30}#feedback:empty{display:none}#error{color:#a12920}footer{margin-top:24px;font-size:13px}@media(max-width:540px){header{align-items:flex-start;flex-direction:column}main{padding:22px 14px}}
+</style>
+</head>
+<body>
+<header><strong>Client Audit Tracker</strong><label>Demo account <select id="account"></select></label></header>
+<main>
+<nav aria-label="Tracker views" id="nav"></nav>
+<div id="feedback" role="status"></div>
+<section id="view"></section>
+<footer class="muted">Local prototype · Demo accounts and data are stored in this browser.</footer>
+</main>
+<dialog id="dialog"><form id="form"><h2 id="form-title"></h2><div id="fields"></div><p id="error" role="alert"></p><div class="actions"><button class="primary" type="submit">Save</button><button type="button" id="cancel">Cancel</button></div></form></dialog>
+<script>
+'use strict';
+const stages = ['Data Introduction', 'Upload Documents', 'On Approval', 'Audit Report', 'Audit Report Finalize'];
+const statusOptions = ['In progress', 'Completed', 'Closed'];
+const key = 'client-audit-tracker-v1';
+const store = {
+  read() {
+    const data = localStorage.getItem(key);
+    return data ? JSON.parse(data) : {
+      clients: [], entries: [], events: [], nextClient: 1,
+      users: [
+        {id:'owner', name:'Owner', level:'Owner', stages:[1,2,3,4,5], active:true, summary:true},
+        {id:'reviewer', name:'Demo Editor', level:'Editor', stages:[1,2,3,4,5], active:true, summary:true},
+        {id:'approver', name:'Demo Approver', level:'Contributor', stages:[1,2,3], active:true, summary:false},
+        {id:'contributor', name:'Demo Contributor', level:'Contributor', stages:[1,2], active:true, summary:false}
+      ]
+    };
+  },
+  write(data) { localStorage.setItem(key, JSON.stringify(data)); }
+};
+const $ = id => document.getElementById(id);
+const account = $('account'), view = $('view'), dialog = $('dialog'), form = $('form');
+let data = store.read(), tab = 'Process Log', filter = {client:'', stage:'', author:''};
+let submitAction;
+const user = () => data.users.find(person => person.id === account.value);
+const owner = () => user().level === 'Owner';
+const summary = () => owner() || user().level === 'Editor' || user().summary;
+const allowed = (person, stage) => person?.active && person.stages.includes(stage) && (stage !== 5 || person.level !== 'Contributor');
+const canLock = () => allowed(user(), 5);
+const canWrite = () => user().active;
+const clientFor = id => data.clients.find(client => client.id === id);
+const author = id => data.users.find(person => person.id === id)?.name || 'Unknown';
+const locked = entry => Boolean(entry.lock || clientFor(entry.client)?.closure);
+const canEdit = entry => canWrite() && entry.author === user().id && !locked(entry);
+const timestamp = () => new Date().toISOString();
+const displayTime = value => new Date(value).toLocaleString();
+const today = () => {
+  const date = new Date();
+  return new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+};
+
+function node(tag, value, className) {
+  const element = document.createElement(tag);
+  if (value instanceof Node) element.append(value);
+  else if (value !== undefined) element.textContent = value;
+  if (className) element.className = className;
+  return element;
+}
+function button(name, action, primary = false) {
+  const element = node('button', name, primary ? 'primary' : '');
+  element.type = 'button';
+  element.onclick = action;
+  return element;
+}
+function select(options, current) {
+  const element = node('select');
+  for (const [value, label] of options) element.add(new Option(label, value));
+  if (current !== undefined) element.value = current;
+  return element;
+}
+function badge(text, style = '') { return node('span', text, 'badge ' + style); }
+function table(headers, rows, empty) {
+  const panel = node('div', undefined, 'panel');
+  if (!rows.length) {
+    panel.append(node('p', empty, 'empty muted'));
+    return panel;
+  }
+  const grid = node('table'), header = grid.createTHead().insertRow(), body = grid.createTBody();
+  for (const title of headers) {
+    const cell = node('th', title);
+    cell.scope = 'col';
+    header.append(cell);
+  }
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) row.append(node('td', value));
+  }
+  panel.append(grid);
+  return panel;
+}
+function heading(name, buttons = []) {
+  const row = node('div', undefined, 'heading'), actions = node('div', undefined, 'actions');
+  actions.append(...buttons);
+  row.append(node('h1', name), actions);
+  view.append(row);
+}
+function change(update, message) {
+  // Reload before changing state so sequential edits from other tabs are preserved.
+  data = store.read();
+  try {
+    update();
+    store.write(data);
+  } catch (error) {
+    data = store.read();
+    throw error;
+  }
+  $('feedback').textContent = message;
+  render();
+}
+function requireRule(condition, message) {
+  if (!condition) throw new Error(message);
+}
+function field(label, name, control, required = false) {
+  const wrapper = node('label', label);
+  control.name = name;
+  control.required = required;
+  wrapper.append(control);
+  return wrapper;
+}
+function input(type, value = '') {
+  const control = node('input');
+  control.type = type;
+  if (type === 'checkbox') control.checked = Boolean(value);
+  else control.value = value;
+  return control;
+}
+function notes(value = '') {
+  const control = node('textarea');
+  control.value = value;
+  return control;
+}
+function openForm(title, fields, action, saveLabel = 'Save') {
+  $('form-title').textContent = title;
+  $('fields').replaceChildren(...fields);
+  $('error').textContent = '';
+  form.querySelector('[type=submit]').textContent = saveLabel;
+  submitAction = action;
+  dialog.showModal();
+}
+form.onsubmit = event => {
+  event.preventDefault();
+  try {
+    if (submitAction(new FormData(form)) === false) return;
+    dialog.close();
+  } catch (error) { $('error').textContent = error.message; }
+};
+$('cancel').onclick = () => dialog.close();
+
+function access(entry) {
+  const client = clientFor(entry.client);
+  const person = data.users.find(candidate => candidate.id === entry.author);
+  if ((client?.closure && entry.at > client.closure.at) || data.events.some(event =>
+    event.type === 'Reopen' && event.client === entry.client &&
+    entry.at > event.closedAt && entry.at < event.at)) return 'AFTER CLOSE';
+  if (entry.status === 'Closed' && entry.stage !== 5) return 'INVALID STATUS';
+  if (!person) return 'UNKNOWN USER';
+  if (!person.active) return 'INACTIVE USER';
+  return allowed(person, entry.stage) ? 'OK' : 'UNAUTHORIZED';
+}
+function addClient() {
+  openForm('Add client', [
+    field('Client name','name',input('text'),true),
+    field('Client owner','owner',input('text',user().name)),
+    field('Notes','notes',notes())
+  ], values => change(() => {
+    requireRule(canWrite(),'This account is inactive.');
+    const name = values.get('name').trim();
+    requireRule(name,'Enter a client name.');
+    const id = 'C' + String(data.nextClient++).padStart(3,'0');
+    data.clients.push({id, name, owner:values.get('owner').trim(), notes:values.get('notes').trim(), createdBy:user().id, createdAt:timestamp()});
+  },'Client added.'));
+}
+function actionForm(entry) {
+  const openClients = data.clients.filter(client => !client.closure);
+  const client = select(openClients.map(item => [item.id,item.id + ' · ' + item.name]),entry?.client);
+  const stage = select(stages.flatMap((label,index) => allowed(user(),index + 1) ? [[index + 1,label]] : []),entry?.stage);
+  const status = select([]);
+  const updateStatuses = current => {
+    status.replaceChildren(...statusOptions.filter(item => item !== 'Closed' || (!entry && stage.value === '5')).map(item => new Option(item,item)));
+    if (current && [...status.options].some(option => option.value === current)) status.value = current;
+  };
+  updateStatuses(entry?.status);
+  stage.onchange = () => updateStatuses(status.value);
+  const fields = [
+    field('Client','client',client,true), field('Stage','stage',stage,true),
+    field('Status','status',status,true),field('Action date','date',input('date',entry?.date || today()),true),
+    field('Comments','comment',notes(entry?.comment))
+  ];
+  openForm(entry ? 'Edit action' : 'Add action',fields,values => {
+    if (values.get('status') === 'Closed') {
+      const target = clientFor(values.get('client'));
+      dialog.close();
+      openForm('Close client', [
+        node('p', 'Close ' + target.name + '? All its actions will be locked. Only the owner can reopen it.')
+      ], () => saveAction(values), 'Close client');
+      return false;
+    }
+    saveAction(values,entry?.id);
+  });
+}
+
+function saveAction(values,id) {
+  const status = values.get('status'), stage = Number(values.get('stage'));
+  change(() => {
+    const client = clientFor(values.get('client'));
+    const original = id && data.entries.find(entry => entry.id === id);
+    requireRule(client && !client.closure,'Choose an open client.');
+    requireRule(allowed(user(),stage),'Account lacks access to this stage.');
+    requireRule(statusOptions.includes(status) && (status !== 'Closed' || (!id && stage === 5 && canLock())), 'Invalid status for this action.');
+    const updates = {client:client.id,stage,status,date:values.get('date'),comment:values.get('comment').trim()};
+    const at = timestamp();
+    if (id) {
+      requireRule(original && canEdit(original),'This action can no longer be edited.');
+      original.edits.push({at, before:Object.fromEntries(Object.keys(updates).map(name => [name,original[name]]))});
+      Object.assign(original,updates);
+      return;
+    }
+    const entry = {id:crypto.randomUUID(),...updates,author:user().id,at,edits:[]};
+    data.entries.push(entry);
+    if (status === 'Closed') client.closure = {at,by:user().id,entry:entry.id};
+  },status === 'Closed' ? 'Client closed.' : 'Action saved.');
+}
+function adminAction(type, id) {
+  const reopening = type === 'Reopen';
+  openForm(type + (reopening ? ' client' : ' row'),[field('Reason','reason',notes(),true)],values => change(() => {
+    requireRule(owner(),'Only the owner can perform this action.');
+    const entry = reopening ? null : data.entries.find(item => item.id === id);
+    const client = clientFor(reopening ? id : entry?.client);
+    const reason = values.get('reason').trim();
+    requireRule(reason.length >= 5,'Enter a reason of at least five characters.');
+    const event = {type,client:client?.id,reason,by:user().id,at:timestamp()};
+    if (reopening) {
+      requireRule(client?.closure,'The client is already open.');
+      event.closedAt = client.closure.at;
+      delete client.closure;
+    } else {
+      requireRule(entry?.lock,'The row is already unlocked.');
+      event.entry = id;
+      delete entry.lock;
+    }
+    data.events.push(event);
+  },type + ' recorded.'),type);
+}
+function lockRow(id) {
+  openForm('Lock row',[node('p','Lock this action? Only the owner can unlock it.')],() => change(() => {
+    const entry = data.entries.find(item => item.id === id);
+    requireRule(entry && canLock() && !locked(entry),'This row cannot be locked.');
+    entry.lock = {by:user().id,at:timestamp()};
+  },'Row locked.'),'Lock row');
+}
+function history(entry) {
+  openForm('Edit history',entry.edits.map(edit => node('p',
+    displayTime(edit.at) + ' · ' + (clientFor(edit.before.client)?.name || edit.before.client) + ' · ' +
+    stages[edit.before.stage - 1] + ' · ' + edit.before.status + ' · ' + edit.before.date +
+    (edit.before.comment ? ' · ' + edit.before.comment : ''))),() => {},'Done');
+}
+function logRows() {
+  return data.entries.filter(entry => (!filter.client || filter.client === entry.client) &&
+    (!filter.stage || Number(filter.stage) === entry.stage) && (!filter.author || filter.author === entry.author)).slice().reverse();
+}
+function exportCsv() {
+  const rows = [
+    ['Client ID','Stage','Status','Date','Author','Recorded at','Comments','Access check'],
+    ...logRows().map(entry => [entry.client,stages[entry.stage - 1],entry.status,entry.date,author(entry.author),entry.at,entry.comment,access(entry)])
+  ];
+  const escapeCell = value => {
+    const text = String(value);
+    const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text;
+    return '"' + safe.replaceAll('"','""') + '"';
+  };
+  const blob = new Blob([rows.map(row => row.map(escapeCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const url = URL.createObjectURL(blob), link = node('a');
+  link.href = url;
+  link.download = 'process-log.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url),1000);
+}
+function renderLog() {
+  const buttons = [button('Export CSV',exportCsv)];
+  if (canWrite() && data.clients.some(client => !client.closure)) buttons.push(button('Add action',() => actionForm(),true));
+  heading('Process Log',buttons);
+  const filters = node('div',undefined,'filters panel');
+  const options = [
+    ['client','Client',data.clients.map(item => [item.id,item.name])],
+    ['stage','Stage',stages.map((label,index) => [index + 1,label])],
+    ['author','Account',data.users.map(item => [item.id,item.name])]
+  ];
+  for (const [key,label,choices] of options) {
+    const control = select([['','All ' + label.toLowerCase() + 's'],...choices],filter[key]);
+    control.setAttribute('aria-label',label);
+    control.onchange = () => {filter[key] = control.value; renderLogTable();};
+    filters.append(control);
+  }
+  view.append(filters,node('div'));
+  renderLogTable();
+}
+function renderLogTable() {
+  const rows = logRows().map(entry => {
+    const actions = node('div',undefined,'actions');
+    if (canEdit(entry)) actions.append(button('Edit',() => actionForm(entry)));
+    if (canLock() && !locked(entry)) actions.append(button('Lock',() => lockRow(entry.id)));
+    if (owner() && entry.lock) actions.append(button('Unlock',() => adminAction('Unlock',entry.id)));
+    if (entry.edits.length) actions.append(button('History',() => history(entry)));
+    const check = access(entry);
+    return [entry.date,clientFor(entry.client)?.name || entry.client,badge(stages[entry.stage - 1],'stage-' + entry.stage),
+      entry.status + (locked(entry) ? ' · Locked' : ''),author(entry.author),entry.comment,badge(check,check === 'OK' ? '' : 'flag'),actions];
+  });
+  view.lastElementChild.replaceChildren(table(['Date','Client','Stage','Status','Account','Comments','Access check','Actions'],rows,
+    data.clients.length ? 'No actions match these filters.' : 'Add a client in Clients to start recording actions.'));
+}
+function renderClients() {
+  heading('Clients',canWrite() ? [button('Add client',addClient,true)] : []);
+  const rows = data.clients.map(client => {
+    const entries = data.entries.filter(entry => entry.client === client.id);
+    const latestStage = Math.max(0,...entries.map(entry => entry.stage));
+    const actions = node('div',undefined,'actions');
+    if (client.closure && owner()) actions.append(button('Reopen',() => adminAction('Reopen',client.id)));
+    return [client.id,client.name,client.owner,latestStage ? badge(stages[latestStage - 1],'stage-' + latestStage) : 'Awaiting first action',
+      badge(client.closure ? 'Closed' : 'Open'),client.notes,actions];
+  });
+  view.append(table(['ID','Company','Client owner','Current stage','Status','Notes','Actions'],rows,'No clients yet.'));
+}
+function renderSummary() {
+  heading('Summary');
+  const cards = node('div',undefined,'cards');
+  const issues = data.entries.filter(entry => access(entry) !== 'OK').length;
+  for (const [label,count] of [['Clients',data.clients.length],['Closed',data.clients.filter(client => client.closure).length],['Actions',data.entries.length],['Access flags',issues]]) {
+    const card = node('div',label,'card panel');
+    card.append(node('strong',count));
+    cards.append(card);
+  }
+  view.append(cards,table(['Stage','Actions'],stages.map((label,index) => [label,data.entries.filter(entry => entry.stage === index + 1).length]),'No actions.'),
+    node('h2','Actions by account','heading'),
+    table(['Account','Actions'],data.users.map(person => [person.name,data.entries.filter(entry => entry.author === person.id).length]),'No accounts.'));
+}
+function renderEvents() {
+  heading('Admin Actions');
+  view.append(table(['Recorded','Action','Client','Row ID','Account','Reason'],data.events.slice().reverse().map(event =>
+    [displayTime(event.at),event.type,event.client,event.entry || '',author(event.by),event.reason]),'No reopen or unlock actions yet.'));
+}
+function editRole(person) {
+  openForm('Edit ' + person.name,[
+    ...stages.slice(2,person.level === 'Contributor' ? 4 : 5).map((label,index) =>
+      field(label,'stage' + (index + 3),input('checkbox',person.stages.includes(index + 3)))),
+    field('Sees Summary','summary',input('checkbox',person.summary)),
+    field('Active','active',input('checkbox',person.active))
+  ],values => change(() => {
+    requireRule(owner(),'Only the owner can change roles.');
+    const role = data.users.find(item => item.id === person.id);
+    requireRule(role && role.level !== 'Owner','This role cannot be changed.');
+    role.stages = [1,2,...[3,4,5].filter(stage => values.has('stage' + stage) && (stage !== 5 || role.level !== 'Contributor'))];
+    role.summary = values.has('summary');
+    role.active = values.has('active');
+  },'Role updated.'));
+}
+function renderRoles() {
+  heading('Users & Roles');
+  view.append(table(['Account','Role','Stages','Summary','Status','Actions'],data.users.map(person => [
+    person.name,person.level,person.stages.join(', '),person.summary || person.level !== 'Contributor' ? 'Visible' : 'Hidden',
+    person.active ? 'Active' : 'Inactive',person.level === 'Owner' ? '' : button('Edit permissions',() => editRole(person))
+  ]),'No accounts.'));
+}
+function render() {
+  const views = [['Process Log',renderLog],['Clients',renderClients]];
+  if (summary()) views.push(['Summary',renderSummary]);
+  if (owner()) views.push(['Admin Actions',renderEvents],['Users & Roles',renderRoles]);
+  if (!views.some(([name]) => name === tab)) tab = 'Process Log';
+  $('nav').replaceChildren(...views.map(([name]) => {
+    const link = button(name,() => {tab = name; $('feedback').textContent = ''; render();});
+    if (tab === name) link.setAttribute('aria-current','page');
+    return link;
+  }));
+  view.replaceChildren();
+  views.find(([name]) => name === tab)[1]();
+}
+account.replaceChildren(...data.users.map(person => new Option(person.name,person.id)));
+account.onchange = () => {$('feedback').textContent = ''; render();};
+window.addEventListener('storage',event => {if (event.key === key) {data = store.read(); render();}});
+render();
+</script>
+</body>
+</html>
