@@ -1,0 +1,5 @@
+/.tools/
+/.uv-cache/
+/graphify-out/
+/.codex/
+.DS_Store

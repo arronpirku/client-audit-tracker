@@ -1,0 +1,2 @@
+# Parse the inline JavaScript in the tracker HTML using the EJS extractor.
+language.html=.ejs
