@@ -60,6 +60,41 @@ const today = () => {
   return new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0,10);
 };
 
+function nextClientId(state) {
+  return 'C' + String(state.nextClient++).padStart(3, '0');
+}
+
+function initializeDemo(state) {
+  const samples = [
+    ['Alderwick Studio', 'In progress', 'Kickoff held. Confirming the audit scope and reporting period.'],
+    ['Brindle Harbor Logistics', 'In progress', 'Trial balance received. Bank statements are still pending.'],
+    ['Copper Fern Retail', 'In progress', 'Document review complete. Waiting for reviewer approval.'],
+    ['Dovewell Manufacturing', 'Completed', 'Draft audit report prepared and sent for internal review.'],
+    ['Elmspire Services', 'Closed', 'Final report issued and the audit file closed.']
+  ];
+  const notes = 'Fictional client for testing the audit workflow.';
+  const empty = !state.clients.length && !state.entries.length;
+  const at = timestamp(), date = today();
+  let changed = false;
+
+  for (const [index, [sample, status, comment]] of samples.entries()) {
+    const name = 'Demo — ' + sample;
+    let client = state.clients.find(item => item.name === name && item.notes === notes);
+    if (empty) {
+      client = {id:nextClientId(state), name, owner:'Owner', notes, createdBy:'owner', createdAt:at};
+      state.clients.push(client);
+    }
+    if (!client || client.closure || state.entries.some(entry => entry.client === client.id)) continue;
+    const entry = {id:'demo-' + client.id, client:client.id, stage:index + 1, status, date, comment, author:'owner', at, edits:[]};
+    state.entries.push(entry);
+    if (status === 'Closed') client.closure = {at, by:'owner', entry:entry.id};
+    changed = true;
+  }
+  if (changed) store.write(state);
+}
+
+initializeDemo(data);
+
 function node(tag, value, className) {
   const element = document.createElement(tag);
   if (value instanceof Node) element.append(value);
@@ -177,7 +212,7 @@ function addClient() {
     requireRule(canWrite(),'This account is inactive.');
     const name = values.get('name').trim();
     requireRule(name,'Enter a client name.');
-    const id = 'C' + String(data.nextClient++).padStart(3,'0');
+    const id = nextClientId(data);
     data.clients.push({id, name, owner:values.get('owner').trim(), notes:values.get('notes').trim(), createdBy:user().id, createdAt:timestamp()});
   },'Client added.'));
 }
