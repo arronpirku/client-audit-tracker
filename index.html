@@ -267,12 +267,6 @@ function addClient() {
     data.clients.push({id, name, owner:values.get('owner').trim(), notes:values.get('notes').trim(), createdBy:user().id, createdAt:timestamp()});
   },'Client added.'));
 }
-function stageTaken(clientId, stage, original) {
-  // Existing rows can keep their stage even if older data contains duplicates.
-  if (original?.client === clientId && original.stage === stage) return false;
-  return data.entries.some(entry => entry.client === clientId && entry.stage === stage);
-}
-
 function confirmClose(client, action) {
   if (dialog.open) dialog.close();
   openForm('Close client', [
@@ -292,7 +286,7 @@ function actionForm(entry) {
   const updateStages = (selected, currentStatus) => {
     const available = stages.flatMap((label, index) => {
       const number = index + 1;
-      return allowed(user(), number) && !stageTaken(client.value, number, entry) ? [new Option(label, number)] : [];
+      return allowed(user(), number) ? [new Option(label, number)] : [];
     });
     stage.replaceChildren(...(available.length ? available : [new Option('No available stages', '')]));
     if (available.some(option => option.value === selected)) stage.value = selected;
@@ -323,7 +317,6 @@ function saveAction(values,id) {
     requireRule(client && !client.closure,'Choose an open client.');
     requireRule(allowed(user(),stage),'Account lacks access to this stage.');
     requireRule(statusOptions.includes(status) && (status !== 'Closed' || (!id && stage === 5 && canLock())), 'Invalid status for this action.');
-    requireRule(!stageTaken(client.id, stage, original),'This client already has an action for ' + stages[stage - 1] + '.');
     const updates = {client:client.id,stage,status,date:values.get('date'),comment:values.get('comment').trim()};
     const at = timestamp();
     if (id) {
