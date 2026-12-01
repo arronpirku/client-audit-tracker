@@ -8,6 +8,11 @@
 :root{font:15px system-ui,sans-serif;color:#152d4a;background:#fbfcfd;--line:#d8e2eb;--navy:#173654;--gold:#c6ae78}*{box-sizing:border-box}body{margin:0}header{background:#fbfcfd;color:var(--navy);border-bottom:3px solid var(--gold);padding:22px max(24px,calc((100vw - 1160px)/2));display:flex;justify-content:space-between;align-items:center;gap:20px}header strong{font-size:19px}header label{display:flex;align-items:center;gap:9px}main{max-width:1208px;margin:auto;padding:36px 24px}nav,.actions,.filters{display:flex;gap:8px;flex-wrap:wrap}nav{border-bottom:1px solid var(--line);padding-bottom:12px}h1{font-size:34px;letter-spacing:-.04em;margin:0}h2{margin-top:0}.heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:30px 0 18px;flex-wrap:wrap}button,input,select,textarea{font:inherit;border:1px solid #8d9fb2;border-radius:7px;padding:8px 10px;background:white;color:inherit}button{cursor:pointer}button:hover{border-color:var(--navy)}button.primary,nav button[aria-current]{background:var(--navy);color:white;border-color:var(--navy)}.panel{border:1px solid var(--line);background:white;border-radius:13px;overflow:auto}.filters{padding:14px;border-bottom:1px solid var(--line)}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:13px 14px;border-bottom:1px solid #e3eaf0;vertical-align:top}th{color:#354e68;font-size:13px;background:#f5f7f8}tr:last-child td{border-bottom:0}.badge{display:inline-block;border-radius:16px;padding:4px 9px;background:#f0f4f7;font-size:13px}.flag{background:#fae6d9;color:#843d20}.stage-1{background:#DCEAF7}.stage-2{background:#F2CFEE}.stage-3{background:#FFFF00}.stage-4{background:#B4E5A2}.stage-5{background:#FBE3D6}.muted{color:#4a6177}.empty{padding:24px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}.card{padding:17px}.card strong{display:block;font-size:28px;margin-top:5px}dialog{width:min(460px,calc(100% - 24px));border:1px solid var(--line);border-radius:12px;padding:24px;color:inherit}dialog::backdrop{background:#152d4ab0}form label{display:grid;gap:5px;margin:11px 0}form label:has(input[type=checkbox]){display:flex;align-items:center}textarea{resize:vertical}#feedback{margin:14px 0;color:#173654}#feedback:empty{display:none}#error{color:#a12920}footer{margin-top:24px;font-size:13px}@media(max-width:540px){header{align-items:flex-start;flex-direction:column}main{padding:22px 14px}}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
 .brand{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}.brand img{display:block;width:210px;max-width:100%;height:auto}
+#history-dialog{width:min(720px,calc(100% - 24px))}
+.history-list{display:grid;gap:16px;padding:0;list-style:none}
+.history-edit h3{margin:0 0 4px;font-size:15px}
+.history-edit time{display:block;margin-bottom:8px;font-size:13px}
+.history-edit td{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -19,6 +24,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <footer class="muted">Local prototype · Demo accounts and data are stored in this browser.</footer>
 </main>
 <dialog id="dialog"><form id="form"><h2 id="form-title"></h2><div id="fields"></div><p id="error" role="alert"></p><div class="actions"><button class="primary" type="submit">Save</button><button type="button" id="cancel">Cancel</button></div></form></dialog>
+<dialog id="history-dialog" aria-labelledby="history-title">
+  <h2 id="history-title">Edit history</h2>
+  <p id="history-context" class="muted"></p>
+  <ol id="history-list" class="history-list"></ol>
+  <form method="dialog"><button class="primary">Close</button></form>
+</dialog>
 <script>
 'use strict';
 const stages = ['Data Introduction', 'Upload Documents', 'On Approval', 'Audit Report', 'Audit Report Finalize'];
@@ -216,16 +227,39 @@ function addClient() {
     data.clients.push({id, name, owner:values.get('owner').trim(), notes:values.get('notes').trim(), createdBy:user().id, createdAt:timestamp()});
   },'Client added.'));
 }
+function stageTaken(clientId, stage, original) {
+  // Existing rows can keep their stage even if older data contains duplicates.
+  if (original?.client === clientId && original.stage === stage) return false;
+  return data.entries.some(entry => entry.client === clientId && entry.stage === stage);
+}
+
+function confirmClose(client, action) {
+  if (dialog.open) dialog.close();
+  openForm('Close client', [
+    node('p', 'Close ' + client.name + '? All its actions will be locked. Only the owner can reopen it.')
+  ], action, 'Close client');
+}
+
 function actionForm(entry) {
   const openClients = data.clients.filter(client => !client.closure);
   const client = select(openClients.map(item => [item.id,item.id + ' · ' + item.name]),entry?.client);
-  const stage = select(stages.flatMap((label,index) => allowed(user(),index + 1) ? [[index + 1,label]] : []),entry?.stage);
+  const stage = select([]);
   const status = select([]);
   const updateStatuses = current => {
     status.replaceChildren(...statusOptions.filter(item => item !== 'Closed' || (!entry && stage.value === '5' && canLock())).map(item => new Option(item,item)));
     if (current && [...status.options].some(option => option.value === current)) status.value = current;
   };
-  updateStatuses(entry?.status);
+  const updateStages = (selected, currentStatus) => {
+    const available = stages.flatMap((label, index) => {
+      const number = index + 1;
+      return allowed(user(), number) && !stageTaken(client.value, number, entry) ? [new Option(label, number)] : [];
+    });
+    stage.replaceChildren(...(available.length ? available : [new Option('No available stages', '')]));
+    if (available.some(option => option.value === selected)) stage.value = selected;
+    updateStatuses(currentStatus);
+  };
+  updateStages(String(entry?.stage ?? ''), entry?.status);
+  client.onchange = () => updateStages(stage.value, status.value);
   stage.onchange = () => updateStatuses(status.value);
   const fields = [
     field('Client','client',client,true), field('Stage','stage',stage,true),
@@ -234,11 +268,7 @@ function actionForm(entry) {
   ];
   openForm(entry ? 'Edit action' : 'Add action',fields,values => {
     if (values.get('status') === 'Closed') {
-      const target = clientFor(values.get('client'));
-      dialog.close();
-      openForm('Close client', [
-        node('p', 'Close ' + target.name + '? All its actions will be locked. Only the owner can reopen it.')
-      ], () => saveAction(values), 'Close client');
+      confirmClose(clientFor(values.get('client')), () => saveAction(values));
       return false;
     }
     saveAction(values,entry?.id);
@@ -253,11 +283,14 @@ function saveAction(values,id) {
     requireRule(client && !client.closure,'Choose an open client.');
     requireRule(allowed(user(),stage),'Account lacks access to this stage.');
     requireRule(statusOptions.includes(status) && (status !== 'Closed' || (!id && stage === 5 && canLock())), 'Invalid status for this action.');
+    requireRule(!stageTaken(client.id, stage, original),'This client already has an action for ' + stages[stage - 1] + '.');
     const updates = {client:client.id,stage,status,date:values.get('date'),comment:values.get('comment').trim()};
     const at = timestamp();
     if (id) {
       requireRule(original && canEdit(original),'This action can no longer be edited.');
-      original.edits.push({at, before:Object.fromEntries(Object.keys(updates).map(name => [name,original[name]]))});
+      const before = Object.fromEntries(Object.keys(updates).map(name => [name, original[name]]));
+      if (Object.keys(updates).every(name => before[name] === updates[name])) return;
+      original.edits.push({at, by:user().id, before, after:updates});
       Object.assign(original,updates);
       return;
     }
@@ -268,6 +301,16 @@ function saveAction(values,id) {
     if (status === 'Closed') client.closure = {at,by:user().id,entry:entry.id};
   },status === 'Closed' ? 'Client closed.' : 'Action saved.');
 }
+
+function closeRecordedClient(client) {
+  confirmClose(client, () => change(() => {
+    const current = clientFor(client.id);
+    const finalAction = data.entries.find(entry => entry.client === client.id && entry.stage === 5);
+    requireRule(canLock() && current && !current.closure && finalAction, 'This client cannot be closed.');
+    current.closure = {at:timestamp(), by:user().id, entry:finalAction.id};
+  }, 'Client closed.'));
+}
+
 function adminAction(type, id) {
   const reopening = type === 'Reopen';
   openForm(type + (reopening ? ' client' : ' row'),[field('Reason','reason',notes(),true)],values => change(() => {
@@ -296,11 +339,32 @@ function lockRow(id) {
     entry.lock = {by:user().id,at:timestamp()};
   },'Row locked.'),'Lock row');
 }
+function historyValue(field, value) {
+  if (field === 'client') return clientFor(value)?.name || value;
+  if (field === 'stage') return stages[value - 1] || String(value);
+  return value || 'None';
+}
+
 function history(entry) {
-  openForm('Edit history',entry.edits.map(edit => node('p',
-    displayTime(edit.at) + ' · ' + (clientFor(edit.before.client)?.name || edit.before.client) + ' · ' +
-    stages[edit.before.stage - 1] + ' · ' + edit.before.status + ' · ' + edit.before.date +
-    (edit.before.comment ? ' · ' + edit.before.comment : ''))),() => {},'Done');
+  const fields = Object.entries({client:'Client', stage:'Stage', status:'Status', date:'Action date', comment:'Comments'});
+  const revisions = entry.edits.map((edit, index) => {
+    // Older revisions stored the previous values only. Only a row's author could edit it.
+    const after = edit.after ?? entry.edits[index + 1]?.before ?? entry;
+    const changes = fields.filter(([field]) => edit.before[field] !== after[field])
+      .map(([field, label]) => [label, historyValue(field, edit.before[field]), historyValue(field, after[field])]);
+    const item = node('li', undefined, 'history-edit');
+    const time = node('time', new Date(edit.at).toLocaleString(undefined, {
+      year:'numeric', month:'short', day:'numeric', hour:'numeric',
+      minute:'2-digit', second:'2-digit', timeZoneName:'short'
+    }), 'muted');
+    time.dateTime = edit.at;
+    item.append(node('h3', 'Edited by ' + author(edit.by ?? entry.author)), time,
+      table(['Field', 'Before', 'After'], changes, 'No field values changed.'));
+    return item;
+  });
+  $('history-context').textContent = historyValue('client', entry.client) + ' · ' + historyValue('stage', entry.stage);
+  $('history-list').replaceChildren(...revisions.reverse());
+  $('history-dialog').showModal();
 }
 function logRows() {
   return data.entries.filter(entry => (!filter.client || filter.client === entry.client) &&
@@ -363,6 +427,7 @@ function renderClients() {
     const latestStage = Math.max(0,...entries.map(entry => entry.stage));
     const actions = node('div',undefined,'actions');
     if (client.closure && owner()) actions.append(button('Reopen',() => adminAction('Reopen',client.id)));
+    if (!client.closure && latestStage === 5 && canLock()) actions.append(button('Close client',() => closeRecordedClient(client)));
     return [client.id,client.name,client.owner,latestStage ? badge(stages[latestStage - 1],'stage-' + latestStage) : 'Awaiting first action',
       badge(client.closure ? 'Closed' : 'Open'),client.notes,actions];
   });
