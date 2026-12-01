@@ -8,7 +8,7 @@
 :root{font:15px system-ui,sans-serif;color:#152d4a;background:#fbfcfd;--line:#d8e2eb;--navy:#173654;--gold:#c6ae78}*{box-sizing:border-box}body{margin:0}header{background:#fbfcfd;color:var(--navy);border-bottom:3px solid var(--gold);padding:22px max(24px,calc((100vw - 1160px)/2));display:flex;justify-content:space-between;align-items:center;gap:20px}header strong{font-size:19px}header label{display:flex;align-items:center;gap:9px}main{max-width:1208px;margin:auto;padding:36px 24px}nav,.actions,.filters{display:flex;gap:8px;flex-wrap:wrap}nav{border-bottom:1px solid var(--line);padding-bottom:12px}h1{font-size:34px;letter-spacing:-.04em;margin:0}h2{margin-top:0}.heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:30px 0 18px;flex-wrap:wrap}button,input,select,textarea{font:inherit;border:1px solid #8d9fb2;border-radius:7px;padding:8px 10px;background:white;color:inherit}button{cursor:pointer}button:hover{border-color:var(--navy)}button.primary,nav button[aria-current]{background:var(--navy);color:white;border-color:var(--navy)}.panel{border:1px solid var(--line);background:white;border-radius:13px;overflow:auto}.filters{padding:14px;border-bottom:1px solid var(--line)}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:13px 14px;border-bottom:1px solid #e3eaf0;vertical-align:top}th{color:#354e68;font-size:13px;background:#f5f7f8}tr:last-child td{border-bottom:0}.badge{display:inline-block;border-radius:16px;padding:4px 9px;background:#f0f4f7;font-size:13px}.flag{background:#fae6d9;color:#843d20}.stage-1{background:#DCEAF7}.stage-2{background:#F2CFEE}.stage-3{background:#FFFF00}.stage-4{background:#B4E5A2}.stage-5{background:#FBE3D6}.muted{color:#4a6177}.empty{padding:24px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}.card{padding:17px}.card strong{display:block;font-size:28px;margin-top:5px}dialog{width:min(460px,calc(100% - 24px));border:1px solid var(--line);border-radius:12px;padding:24px;color:inherit}dialog::backdrop{background:#152d4ab0}form label{display:grid;gap:5px;margin:11px 0}form label:has(input[type=checkbox]){display:flex;align-items:center}textarea{resize:vertical}#feedback{margin:14px 0;color:#173654}#feedback:empty{display:none}#error{color:#a12920}footer{margin-top:24px;font-size:13px}@media(max-width:540px){header{align-items:flex-start;flex-direction:column}main{padding:22px 14px}}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
 .brand{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}.brand img{display:block;width:210px;max-width:100%;height:auto}
-#history-dialog{width:min(680px,calc(100% - 24px))}
+#history-dialog{width:min(760px,calc(100% - 24px));max-height:calc(100% - 32px);overflow-y:auto}
 .history-list{padding:0;list-style:none}
 .history-edit{position:relative;border-left:2px solid var(--line);margin-left:4px;padding:0 0 18px 16px}
 .history-edit:last-child{padding-bottom:0}
@@ -35,7 +35,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .process-meta{display:block;margin-top:4px;font-size:13px}
 .process-comment{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .process-menu-toggle{padding:4px 8px;font-size:23px;line-height:1;color:var(--navy)}
-.process-menu[popover]{position:fixed;inset:auto;width:160px;margin:0;padding:5px;border:1px solid var(--line);border-radius:9px;background:white;color:inherit;box-shadow:0 5px 18px #152d4a25}
+.process-menu[popover]{position:fixed;inset:auto;width:180px;max-height:min(70vh,360px);overflow-y:auto;margin:0;padding:5px;border:1px solid var(--line);border-radius:9px;background:white;color:inherit;box-shadow:0 5px 18px #152d4a25}
 .process-menu button{display:block;width:100%;border:0;background:transparent;text-align:left}
 .process-menu button:hover,.process-menu button:focus-visible{background:#f0f4f7}
 #entry-detail-dialog{width:min(570px,calc(100% - 24px))}
@@ -55,7 +55,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 </main>
 <dialog id="dialog"><form id="form"><h2 id="form-title"></h2><div id="fields"></div><p id="error" role="alert"></p><div class="actions"><button class="primary" type="submit">Save</button><button type="button" id="cancel">Cancel</button></div></form></dialog>
 <dialog id="history-dialog" aria-labelledby="history-title">
-  <h2 id="history-title">Edit history</h2>
+  <h2 id="history-title">Client process history</h2>
   <p id="history-context" class="muted"></p>
   <ol id="history-list" class="history-list" role="list"></ol>
   <form method="dialog"><button class="primary">Close</button></form>
@@ -90,9 +90,10 @@ const store = {
 const $ = id => document.getElementById(id);
 const account = $('account'), view = $('view'), dialog = $('dialog'), form = $('form');
 let data = store.read(), tab = 'Process Log', filter = {client:'', stage:'', status:'', author:''};
-let submitAction;
+let submitAction, returnToHistoryClient = null;
 const user = () => data.users.find(person => person.id === account.value);
 const owner = () => user().level === 'Owner';
+const canSeeProcessHistory = () => user()?.active && ['Owner','Editor'].includes(user().level);
 const summary = () => owner() || user().level === 'Editor' || user().summary;
 const allowed = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length;
 const canSetCompleted = () => user()?.active && ['Owner','Editor'].includes(user().level);
@@ -157,7 +158,7 @@ function initializeDemo(state) {
       state.clients.push(client);
     }
     if (!client || client.closure || state.entries.some(entry => entry.client === client.id)) continue;
-    const entry = {id:'demo-' + client.id, client:client.id, stage:index + 1, status, date, comment, author:'owner', at, edits:[], approvals:status === 'Completed' ? [{by:'owner',at}] : []};
+    const entry = {id:'demo-' + client.id, client:client.id, stage:index + 1, status, date, comment, author:'owner', at, edits:[], approvals:status === 'Completed' ? [{by:'owner',at,stage:index + 1,comment}] : []};
     state.entries.push(entry);
     if (status === 'Closed') client.closure = {at, by:'owner', entry:entry.id};
     changed = true;
@@ -263,9 +264,23 @@ form.onsubmit = event => {
   try {
     if (submitAction(new FormData(form)) === false) return;
     dialog.close();
+    const clientId = returnToHistoryClient;
+    returnToHistoryClient = null;
+    if (clientId) setTimeout(() => history(clientId),0);
   } catch (error) { $('error').textContent = error.message; }
 };
-$('cancel').onclick = () => dialog.close();
+$('cancel').onclick = () => {
+  dialog.close();
+  const clientId = returnToHistoryClient;
+  returnToHistoryClient = null;
+  if (clientId) setTimeout(() => history(clientId),0);
+};
+dialog.addEventListener('close',() => {
+  if (!returnToHistoryClient) return;
+  const clientId = returnToHistoryClient;
+  returnToHistoryClient = null;
+  setTimeout(() => history(clientId),0);
+});
 
 function access(entry) {
   const client = clientFor(entry.client);
@@ -377,14 +392,17 @@ function saveAction(values,id) {
       if (Object.keys(updates).every(name => before[name] === updates[name])) return;
       original.edits.push({at, by:user().id, before, after:updates});
       Object.assign(original,updates);
-      original.approvals = status === 'Completed' ? [{by:user().id,at}] : [];
+      original.approvals = status === 'Completed' ? [{by:user().id,at,stage,comment:updates.comment}] : [];
       return;
     }
     const idBytes = crypto.getRandomValues(new Uint8Array(16));
     const entryId = Array.from(idBytes, byte => byte.toString(16).padStart(2, '0')).join('');
-    const entry = {id:entryId,...updates,author:user().id,at,edits:[],approvals:status === 'Completed' ? [{by:user().id,at}] : []};
+    const entry = {id:entryId,...updates,author:user().id,at,edits:[],approvals:status === 'Completed' ? [{by:user().id,at,stage,comment:updates.comment}] : []};
     data.entries.push(entry);
-    if (status === 'Closed') client.closure = {at,by:user().id,entry:entry.id};
+    if (status === 'Closed') {
+      client.closure = {at,by:user().id,entry:entry.id};
+      data.events.push({type:'Close',client:client.id,clientName:client.name,entry:entry.id,stage,by:user().id,at,reason:''});
+    }
   },status === 'Closed' ? 'Client closed.' : 'Action saved.');
 }
 
@@ -393,7 +411,9 @@ function closeRecordedClient(client) {
     const current = clientFor(client.id);
     const finalAction = data.entries.find(entry => entry.client === client.id && entry.stage === 5);
     requireRule(canLock() && current && !current.closure && finalAction, 'This client cannot be closed.');
-    current.closure = {at:timestamp(), by:user().id, entry:finalAction.id};
+    const at = timestamp();
+    current.closure = {at,by:user().id,entry:finalAction.id};
+    data.events.push({type:'Close',client:current.id,clientName:current.name,entry:finalAction.id,stage:5,by:user().id,at,reason:''});
   }, 'Client closed.'));
 }
 
@@ -405,7 +425,8 @@ function approveCompletion(id) {
     const current = data.entries.find(item => item.id === id);
     requireRule(current && canApprove(current),'This completion cannot be approved by this account.');
     current.approvals ||= [];
-    current.approvals.push({by:user().id,at:timestamp()});
+    const at = timestamp();
+    current.approvals.push({by:user().id,at,stage:current.stage,comment:current.comment});
   },finalApproval ? 'Owner and Editor approved. The next stage is available.' : 'Approval recorded. Waiting for the other role.');
 }
 
@@ -419,7 +440,7 @@ function markCompleted(id) {
     current.edits ||= [];
     current.edits.push({at,by:user().id,before:{status:current.status},after:{status:'Completed'}});
     current.status = 'Completed';
-    current.approvals = [{by:user().id,at}];
+    current.approvals = [{by:user().id,at,stage:current.stage,comment:current.comment}];
   },'Marked Completed. Waiting for the other role to approve.');
 }
 
@@ -431,14 +452,18 @@ function adminAction(type, id) {
     const client = clientFor(reopening ? id : entry?.client);
     const reason = values.get('reason').trim();
     requireRule(reason.length >= 5,'Enter a reason of at least five characters.');
-    const event = {type,client:client?.id,reason,by:user().id,at:timestamp()};
+    const event = {type,client:client?.id,clientName:client?.name,reason,by:user().id,at:timestamp()};
     if (reopening) {
       requireRule(client?.closure,'The client is already open.');
       event.closedAt = client.closure.at;
+      event.closedBy = client.closure.by;
+      event.entry = client.closure.entry;
+      event.stage = data.entries.find(item => item.id === client.closure.entry)?.stage;
       delete client.closure;
     } else {
       requireRule(entry?.lock,'The row is already unlocked.');
       event.entry = id;
+      event.stage = entry.stage;
       delete entry.lock;
     }
     data.events.push(event);
@@ -466,9 +491,11 @@ function deleteClient(id) {
     data.clients = data.clients.filter(item => item.id !== id);
   },'Client and its process entries deleted.'),'Delete client');
 }
-function deleteProcess(id) {
+function deleteProcess(id, fromHistoryClient = null) {
   const entry = data.entries.find(item => item.id === id);
   if (!owner() || !entry) return;
+  if (fromHistoryClient && $('history-dialog').open) $('history-dialog').close();
+  returnToHistoryClient = fromHistoryClient;
   const clientName = clientFor(entry.client)?.name || entry.client;
   openForm('Delete process entry', [
     node('p', 'Permanently delete the ' + stages[entry.stage - 1] + ' entry for ' + clientName + ', including its edit history? A deletion record will remain in Admin Actions.'),
@@ -480,7 +507,7 @@ function deleteProcess(id) {
     const reason = values.get('reason').trim();
     requireRule(current && client,'This process entry no longer exists.');
     requireRule(reason.length >= 5,'Enter a reason of at least five characters.');
-    data.events.push({type:'Delete process',client:client.id,clientName:client.name,entry:id,reason,by:user().id,at:timestamp()});
+    data.events.push({type:'Delete process',client:client.id,clientName:client.name,entry:id,stage:current.stage,status:current.status,reason,by:user().id,at:timestamp()});
     data.entries = data.entries.filter(item => item.id !== id);
     if (client.closure?.entry === id) delete client.closure;
   },'Process entry deleted.'),'Delete entry');
@@ -489,7 +516,10 @@ function lockRow(id) {
   openForm('Lock row',[node('p','Lock this action? Only the owner can unlock it.')],() => change(() => {
     const entry = data.entries.find(item => item.id === id);
     requireRule(entry && canLock() && !locked(entry),'This row cannot be locked.');
-    entry.lock = {by:user().id,at:timestamp()};
+    const at = timestamp();
+    entry.lock = {by:user().id,at};
+    const client = clientFor(entry.client);
+    data.events.push({type:'Lock',client:entry.client,clientName:client?.name,entry:id,stage:entry.stage,by:user().id,at,reason:''});
   },'Row locked.'),'Lock row');
 }
 function historyValue(field, value) {
@@ -509,45 +539,114 @@ function historyChange(field, label, before, after) {
   return item;
 }
 
-function history(entry) {
-  const fields = Object.entries({client:'client', stage:'stage', status:'status', date:'action date', comment:'comment'});
-  const revisions = entry.edits.map((edit, index) => {
-    // Older revisions stored the previous values only. Only a row's author could edit it.
-    const after = edit.after ?? entry.edits[index + 1]?.before ?? entry;
-    const changes = fields.filter(([field]) => edit.before[field] !== after[field])
-      .map(([field, label]) => historyChange(field, label, edit.before[field], after[field]));
-    const changeList = node('ul', undefined, 'history-changes');
-    changeList.append(...changes);
-    const item = node('li', undefined, 'history-edit');
-    const time = node('time', new Date(edit.at).toLocaleString(undefined, {
-      year:'numeric', month:'short', day:'numeric', hour:'numeric',
-      minute:'2-digit', second:'2-digit', timeZoneName:'short'
-    }), 'muted');
-    time.dateTime = edit.at;
-    item.append(node('h3', 'Edited by ' + author(edit.by ?? entry.author)), time,
-      changes.length ? changeList : node('p', 'No field values changed.', 'muted'));
+function clientHistoryItems(clientId) {
+  const records = [];
+  let order = 0;
+  const add = record => records.push({...record,clientId,order:order++});
+  const entries = data.entries.filter(entry => entry.client === clientId);
+  const fields = Object.entries({client:'client',stage:'stage',status:'status',date:'action date',comment:'comment'});
+  for (const entry of entries) {
+    const edits = entry.edits || [];
+    const initial = edits[0]?.before || entry;
+    add({at:entry.at,by:entry.author,stage:initial.stage ?? entry.stage,status:initial.status ?? entry.status,
+      comment:Object.hasOwn(initial,'comment') ? initial.comment : entry.comment,entry,kind:'record',
+      title:'Action recorded · ' + stages[(initial.stage ?? entry.stage) - 1]});
+    edits.forEach((edit,index) => {
+      const before = edit.before || {};
+      const after = edit.after ?? edits[index + 1]?.before ?? entry;
+      const stage = after.stage ?? entry.stage;
+      const changes = fields.filter(([key]) => before[key] !== after[key])
+        .map(([key,label]) => historyChange(key,label,before[key],after[key]));
+      add({at:edit.at,by:edit.by ?? entry.author,stage,status:after.status ?? entry.status,
+        comment:Object.hasOwn(after,'comment') ? after.comment : entry.comment,entry,kind:'edit',changes,
+        title:'Action updated · ' + stages[stage - 1]});
+    });
+    for (const approval of entry.approvals || []) {
+      const stage = approval.stage ?? entry.stage;
+      add({at:approval.at,by:approval.by,stage,status:'Completed',
+        comment:Object.hasOwn(approval,'comment') ? approval.comment : entry.comment,entry,kind:'approval',
+        title:'Completion approved · ' + stages[stage - 1]});
+    }
+    if (entry.lock && !data.events.some(event => event.type === 'Lock' && event.entry === entry.id && event.at === entry.lock.at))
+      add({at:entry.lock.at,by:entry.lock.by,stage:entry.stage,status:entry.status,entry,kind:'lock',title:'Action locked · ' + stages[entry.stage - 1]});
+  }
+  for (const event of data.events.filter(item => item.client === clientId)) {
+    const related = entries.find(entry => entry.id === event.entry);
+    const stage = event.stage ?? related?.stage ?? (Math.max(0,...entries.map(entry => entry.stage)) || undefined);
+    if (event.type === 'Reopen') {
+      if (event.closedAt && !data.events.some(item => item.client === clientId && item.type === 'Close' && item.at === event.closedAt))
+        add({at:event.closedAt,by:event.closedBy || 'unknown',stage,status:'Closed',kind:'close',title:'Client closed'});
+      add({at:event.at,by:event.by,stage,status:'Open',comment:event.reason,kind:'reopen',title:'Client reopened'});
+    } else if (event.type === 'Close') {
+      add({at:event.at,by:event.by,stage,status:'Closed',entry:related,kind:'close',title:'Client closed'});
+    } else if (event.type === 'Lock') {
+      add({at:event.at,by:event.by,stage,status:related?.status,entry:related,kind:'lock',title:'Action locked'});
+    } else if (event.type === 'Unlock') {
+      add({at:event.at,by:event.by,stage,status:related?.status,comment:event.reason,entry:related,kind:'unlock',title:'Action unlocked'});
+    } else if (event.type === 'Delete process') {
+      add({at:event.at,by:event.by,stage,status:'Deleted',comment:event.reason,kind:'delete',title:'Process entry deleted'});
+    }
+  }
+  const client = clientFor(clientId);
+  if (client?.closure && !data.events.some(event => event.client === clientId && event.type === 'Close' && event.at === client.closure.at)) {
+    const closureEntry = entries.find(entry => entry.id === client.closure.entry);
+    if (closureEntry?.status !== 'Closed') add({at:client.closure.at,by:client.closure.by,
+      stage:closureEntry?.stage ?? (Math.max(0,...entries.map(entry => entry.stage)) || undefined),
+      status:'Closed',entry:closureEntry,kind:'close',title:'Client closed'});
+  }
+  return records;
+}
+function history(clientId) {
+  if (!canSeeProcessHistory()) return;
+  const client = clientFor(clientId);
+  if (!client) return;
+  const records = clientHistoryItems(clientId).sort((a,b) => Date.parse(b.at) - Date.parse(a.at) || b.order - a.order);
+  const items = records.map(record => {
+    const item = node('li',undefined,'history-edit');
+    const time = node('time',new Date(record.at).toLocaleString(undefined,{
+      year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'
+    }),'muted');
+    time.dateTime = record.at;
+    item.append(node('h3',record.title + ' · ' + author(record.by)),time);
+    if (record.status) item.append(node('p','Status: ' + record.status,'muted'));
+    if (record.changes?.length) {
+      const list = node('ul',undefined,'history-changes');
+      list.append(...record.changes);
+      item.append(list);
+    }
+    if (record.comment) item.append(node('p','Comment or reason: ' + record.comment,'entry-detail-comment'));
+    if (owner() && record.kind === 'record' && record.entry) {
+      item.append(button('Delete process entry',() => deleteProcess(record.entry.id,clientId)));
+    }
     return item;
   });
-  $('history-context').textContent = historyValue('client', entry.client) + ' · ' + historyValue('stage', entry.stage);
-  $('history-list').replaceChildren(...revisions.reverse());
+  if (!items.length) items.push(node('li','No process history recorded yet.','muted'));
+  $('history-context').textContent = client.name + ' · ' + records.length + ' recorded events';
+  $('history-list').replaceChildren(...items);
   $('history-dialog').showModal();
 }
 function logRows() {
   const query = filter.client.trim().toLowerCase();
-  return data.entries.filter(entry => {
-    if (filter.stage && Number(filter.stage) !== entry.stage) return false;
-    if (filter.status && filter.status !== entry.status) return false;
-    if (filter.author && filter.author !== entry.author) return false;
-    return !query || entry.client.toLowerCase().includes(query) ||
-      (clientFor(entry.client)?.name ?? '').toLowerCase().includes(query);
-  }).reverse();
+  const clientIds = new Set(data.entries.map(entry => entry.client));
+  for (const event of data.events) if (clientFor(event.client) && ['Close','Reopen','Lock','Unlock','Delete process'].includes(event.type)) clientIds.add(event.client);
+  return [...clientIds].map(clientId => {
+    const records = clientHistoryItems(clientId).sort((a,b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
+    return records[records.length - 1];
+  }).filter(Boolean).filter(record => {
+    const client = clientFor(record.clientId);
+    if (!client) return false;
+    if (filter.stage && Number(filter.stage) !== record.stage) return false;
+    if (filter.status && filter.status !== record.status) return false;
+    if (filter.author && filter.author !== record.by) return false;
+    return !query || record.clientId.toLowerCase().includes(query) || client.name.toLowerCase().includes(query);
+  }).sort((a,b) => Date.parse(b.at) - Date.parse(a.at));
 }
 function exportCsv() {
   const rows = [
-    ['Client ID','Client Name','Stage','Status','Date','Author','Recorded at','Comments','Access check'],
-    ...logRows().map(entry => [
-      entry.client, clientFor(entry.client)?.name ?? '', stages[entry.stage - 1], entry.status,
-      entry.date, author(entry.author), entry.at, entry.comment, access(entry)
+    ['Client ID','Client Name','Latest stage','Latest status','Latest activity date','Changed by','Recorded at','Latest comment','Access check'],
+    ...logRows().map(record => [
+      record.clientId, clientFor(record.clientId)?.name ?? '', stages[(record.stage || 0) - 1] || '', record.status || '',
+      record.at.slice(0,10), author(record.by), record.at, record.comment || '', record.entry ? access(record.entry) : ''
     ])
   ];
   const escapeCell = value => {
@@ -604,27 +703,30 @@ function showEntryDetails(entry) {
   $('entry-detail-dialog').showModal();
 }
 
-function logActionMenu(entry, label) {
+function logActionMenu(record, label) {
+  const entry = record.entry;
   const wrapper = node('div'), menu = node('div',undefined,'process-menu');
-  menu.id = 'log-menu-' + entry.id;
+  menu.id = 'log-menu-' + (entry?.id || record.clientId);
   menu.setAttribute('popover','auto');
-  const actions = [['View details',() => showEntryDetails(entry)]];
-  if (canEdit(entry)) actions.push(['Edit',() => actionForm(entry)]);
-  if (canMarkCompleted(entry)) actions.push(['Mark Completed',() => markCompleted(entry.id)]);
-  if (canApprove(entry)) actions.push(['Approve completion',() => approveCompletion(entry.id)]);
-  if (canLock() && !locked(entry)) actions.push(['Lock',() => lockRow(entry.id)]);
-  if (owner() && entry.lock) actions.push(['Unlock',() => adminAction('Unlock',entry.id)]);
-  if (entry.edits.length) actions.push(['History',() => history(entry)]);
-  if (owner()) actions.push(['Delete entry',() => deleteProcess(entry.id)]);
+  const actions = [];
+  if (entry) actions.push(['View details',() => showEntryDetails(entry)]);
+  if (canSeeProcessHistory()) actions.push(['History',() => history(record.clientId)]);
+  if (entry && canEdit(entry)) actions.push(['Edit',() => actionForm(entry)]);
+  if (entry && canMarkCompleted(entry)) actions.push(['Mark Completed',() => markCompleted(entry.id)]);
+  if (entry && canApprove(entry)) actions.push(['Approve completion',() => approveCompletion(entry.id)]);
+  if (entry && canLock() && !locked(entry)) actions.push(['Lock',() => lockRow(entry.id)]);
+  if (entry && owner() && entry.lock) actions.push(['Unlock',() => adminAction('Unlock',entry.id)]);
+  if (entry && owner()) actions.push(['Delete entry',() => deleteProcess(entry.id)]);
+  if (!actions.length) return node('span','—','muted');
   for (const [name, action] of actions) menu.append(button(name, () => {
     menu.hidePopover();
     action();
   }));
   const trigger = button('⋯', () => {
     const rect = trigger.getBoundingClientRect();
-    menu.style.left = Math.max(8, rect.right - 160) + 'px';
+    menu.style.left = Math.max(8, rect.right - 180) + 'px';
     const spaceBelow = window.innerHeight - rect.bottom;
-    const placeAbove = spaceBelow < 168 && rect.top > spaceBelow;
+    const placeAbove = spaceBelow < Math.min(280,window.innerHeight * .7) && rect.top > spaceBelow;
     menu.style.top = placeAbove ? 'auto' : rect.bottom + 4 + 'px';
     menu.style.bottom = placeAbove ? window.innerHeight - rect.top + 4 + 'px' : 'auto';
   });
@@ -636,34 +738,40 @@ function logActionMenu(entry, label) {
 }
 
 function renderLogTable() {
-  const entries = logRows();
-  const rows = entries.map(entry => {
-    const name = clientFor(entry.client)?.name || entry.client;
-    const stage = stages[entry.stage - 1];
-    const label = name + ' · ' + stage;
-    const client = node('div'), clientButton = button(name, () => showEntryDetails(entry));
-    clientButton.className = 'process-client';
-    clientButton.setAttribute('aria-label','View ' + label);
-    client.append(clientButton);
-    if (entry.edits.length) client.append(node('span','Edited','muted process-meta'));
-    const status = node('div',entry.status);
-    if (entry.status === 'Completed') {
-      const count = approvalLevels.filter(level => roleApproval(entry,level)).length;
+  const records = logRows();
+  const rows = records.map(record => {
+    const name = clientFor(record.clientId)?.name || record.clientId;
+    const stage = stages[(record.stage || 0) - 1];
+    const label = name + (stage ? ' · ' + stage : '');
+    const client = node('div');
+    if (record.entry) {
+      const clientButton = button(name,() => showEntryDetails(record.entry));
+      clientButton.className = 'process-client';
+      clientButton.setAttribute('aria-label','View ' + label);
+      client.append(clientButton);
+    } else client.append(name);
+    const status = node('div',record.status || '—');
+    if (record.status === 'Completed' && record.entry) {
+      const count = approvalLevels.filter(level => roleApproval(record.entry,level)).length;
       status.append(node('span',count + ' of 2 approvals','muted process-meta'));
     }
-    if (locked(entry)) status.append(node('span','Locked','muted process-meta'));
-    const check = access(entry);
-    if (check !== 'OK') status.append(badge('Access issue','flag process-meta'));
-    const recorded = node('div',author(entry.author));
-    const date = node('time',entry.date,'muted process-meta');
-    date.dateTime = entry.date;
-    recorded.append(date);
-    return [client,badge(stage,'stage-' + entry.stage),status,recorded,
-      node('div',entry.comment || '—','muted process-comment'),logActionMenu(entry,label)];
+    if (record.entry && locked(record.entry)) status.append(node('span','Locked','muted process-meta'));
+    if (record.entry && access(record.entry) !== 'OK') status.append(badge('Access issue','flag process-meta'));
+    const recorded = node('div',author(record.by));
+    recorded.append(node('span',record.title,'muted process-meta'));
+    const time = node('time',displayTime(record.at),'muted process-meta');
+    time.dateTime = record.at;
+    recorded.append(time);
+    return [client,stage ? badge(stage,'stage-' + record.stage) : '—',status,recorded,
+      node('div',record.comment || '—','muted process-comment'),logActionMenu(record,label)];
   });
-  const panel = table(['Client','Stage','Status','Recorded by','Comments','Actions'],rows,
+  const panel = table(['Client','Latest stage','Status','Latest activity','Comments','Actions'],rows,
     data.clients.length ? 'No actions match these filters.' : 'Add a client in Clients to start recording actions.',
-    index => showEntryDetails(entries[index]));
+    index => {
+      const record = records[index];
+      if (record.entry) showEntryDetails(record.entry);
+      else if (canSeeProcessHistory()) history(record.clientId);
+    });
   panel.classList.add('process-table');
   view.lastElementChild.replaceChildren(panel);
 }

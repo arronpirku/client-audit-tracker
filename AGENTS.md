@@ -20,6 +20,12 @@
 - Any active role may set In progress. Only Owner or Editor may set Completed; the account marking it Completed records its approval, and the other role must approve separately. Only Owner may set Closed.
 - Non-Owner edits cannot change an action's client or stage. The Owner may move an action to another unused stage as an override, while the client stays fixed; changing a completed action clears its approvals and requires approval again.
 
+## Process Log and history
+
+- Show one Process Log row per client, representing that client's latest recorded activity. Keep older stages and activity in the client-level history timeline.
+- Only Owner and Editor can open Process History. Include stage entries, stage changes, before/after edits, comments, approvals, timestamps, and administrative events. Keep Owner-only process-entry deletion available from history.
+- Keep Process Log filters and CSV export aligned with the latest-per-client rows.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
