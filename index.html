@@ -94,13 +94,36 @@ let submitAction;
 const user = () => data.users.find(person => person.id === account.value);
 const owner = () => user().level === 'Owner';
 const summary = () => owner() || user().level === 'Editor' || user().summary;
-const allowed = (person, stage) => person?.active && person.stages.includes(stage) && (stage !== 5 || person.level !== 'Contributor');
+const allowed = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length;
+const canSetCompleted = () => user()?.active && ['Owner','Editor'].includes(user().level);
 const canLock = () => owner() && allowed(user(), 5);
 const canWrite = () => user().active;
 const clientFor = id => data.clients.find(client => client.id === id);
 const author = id => data.users.find(person => person.id === id)?.name || 'Unknown';
 const locked = entry => Boolean(entry.lock || clientFor(entry.client)?.closure);
-const canEdit = entry => canWrite() && entry.author === user().id && !locked(entry);
+const canEdit = entry => canWrite() && entry.author === user().id && !locked(entry) && (entry.status !== 'Completed' || canSetCompleted());
+const approvalLevels = ['Owner','Editor'];
+const roleApproval = (entry, level) => (entry.approvals || []).find(approval => data.users.find(person => person.id === approval.by)?.level === level);
+const approvalsComplete = entry => approvalLevels.every(level => roleApproval(entry, level));
+const approvalSummary = entry => approvalLevels.map(level => {
+  const approval = roleApproval(entry, level);
+  return level + (approval ? ' approved by ' + author(approval.by) + ' at ' + displayTime(approval.at) : ' approval pending');
+}).join(' · ');
+const canMarkCompleted = entry => canSetCompleted() && entry.status === 'In progress' && !locked(entry);
+const canApprove = entry => canSetCompleted() && entry.status === 'Completed' && !roleApproval(entry, user().level) && !locked(entry);
+const canEnterStage = (clientId, stage) => stage === 1 || (() => {
+  const previous = data.entries.find(entry => entry.client === clientId && entry.stage === stage - 1);
+  return previous?.status === 'Completed' && approvalsComplete(previous);
+})();
+function stageUnavailableMessage(clientId) {
+  const next = stages.findIndex((_,index) => !data.entries.some(entry => entry.client === clientId && entry.stage === index + 1));
+  if (next < 0) return 'All stages recorded';
+  if (next === 0) return 'No stages available';
+  const previous = data.entries.find(entry => entry.client === clientId && entry.stage === next);
+  if (previous?.status !== 'Completed') return 'Complete ' + stages[next - 1] + ' before continuing';
+  if (!approvalsComplete(previous)) return 'Waiting for Owner and Editor approval on ' + stages[next - 1];
+  return 'No stages available';
+}
 const timestamp = () => new Date().toISOString();
 const displayTime = value => new Date(value).toLocaleString();
 const today = () => {
@@ -133,7 +156,7 @@ function initializeDemo(state) {
       state.clients.push(client);
     }
     if (!client || client.closure || state.entries.some(entry => entry.client === client.id)) continue;
-    const entry = {id:'demo-' + client.id, client:client.id, stage:index + 1, status, date, comment, author:'owner', at, edits:[]};
+    const entry = {id:'demo-' + client.id, client:client.id, stage:index + 1, status, date, comment, author:'owner', at, edits:[], approvals:status === 'Completed' ? [{by:'owner',at}] : []};
     state.entries.push(entry);
     if (status === 'Closed') client.closure = {at, by:'owner', entry:entry.id};
     changed = true;
@@ -287,15 +310,19 @@ function actionForm(entry) {
   const stage = editing ? null : select([]);
   const status = select([]);
   const updateStatuses = current => {
-    status.replaceChildren(...statusOptions.filter(item => item !== 'Closed' || (!editing && stage.value === '5' && canLock())).map(item => new Option(item,item)));
+    status.replaceChildren(...statusOptions.filter(item =>
+      (item !== 'Completed' || canSetCompleted()) &&
+      (item !== 'Closed' || (!editing && stage.value === '5' && canLock()))
+    ).map(item => new Option(item,item)));
     if (current && [...status.options].some(option => option.value === current)) status.value = current;
   };
   const updateStages = (selected, currentStatus) => {
     const available = stages.flatMap((label, index) => {
       const number = index + 1;
-      return allowed(user(), number) && !stageTaken(client.value, number, null) ? [new Option(label, number)] : [];
+      return allowed(user(), number) && !stageTaken(client.value, number, null) && canEnterStage(client.value, number)
+        ? [new Option(label, number)] : [];
     });
-    stage.replaceChildren(...(available.length ? available : [new Option('No available stages', '')]));
+    stage.replaceChildren(...(available.length ? available : [new Option(stageUnavailableMessage(client.value), '')]));
     if (available.some(option => option.value === selected)) stage.value = selected;
     updateStatuses(currentStatus);
   };
@@ -303,7 +330,7 @@ function actionForm(entry) {
     updateStages('', '');
     client.onchange = () => updateStages(stage.value, status.value);
     stage.onchange = () => updateStatuses(status.value);
-  }
+  } else updateStatuses(entry.status);
   const fields = editing
     ? [node('p', 'Editing ' + (clientFor(entry.client)?.name || entry.client) + ' · ' + stages[entry.stage - 1] + '. Client and stage stay fixed.', 'muted')]
     : [field('Client','client',client,true), field('Stage','stage',stage,true)];
@@ -329,8 +356,10 @@ function saveAction(values,id) {
     const client = clientFor(clientId);
     requireRule(client && !client.closure,'Choose an open client.');
     requireRule(allowed(user(),stage),'Account lacks access to this stage.');
-    requireRule(statusOptions.includes(status) && (status !== 'Closed' || (!id && stage === 5 && canLock())), 'Invalid status for this action.');
+    requireRule(statusOptions.includes(status) && (status !== 'Completed' || canSetCompleted()) &&
+      (status !== 'Closed' || (!id && stage === 5 && canLock())), 'This account cannot set that status.');
     requireRule(!stageTaken(client.id, stage, original),'This client already has an action for ' + stages[stage - 1] + '.');
+    requireRule(id || canEnterStage(client.id,stage), 'The previous stage must be completed and approved by both the Owner and Editor before proceeding.');
     const updates = {client:client.id,stage,status,date:values.get('date'),comment:values.get('comment').trim()};
     const at = timestamp();
     if (id) {
@@ -338,11 +367,12 @@ function saveAction(values,id) {
       if (Object.keys(updates).every(name => before[name] === updates[name])) return;
       original.edits.push({at, by:user().id, before, after:updates});
       Object.assign(original,updates);
+      original.approvals = status === 'Completed' ? [{by:user().id,at}] : [];
       return;
     }
     const idBytes = crypto.getRandomValues(new Uint8Array(16));
     const entryId = Array.from(idBytes, byte => byte.toString(16).padStart(2, '0')).join('');
-    const entry = {id:entryId,...updates,author:user().id,at,edits:[]};
+    const entry = {id:entryId,...updates,author:user().id,at,edits:[],approvals:status === 'Completed' ? [{by:user().id,at}] : []};
     data.entries.push(entry);
     if (status === 'Closed') client.closure = {at,by:user().id,entry:entry.id};
   },status === 'Closed' ? 'Client closed.' : 'Action saved.');
@@ -355,6 +385,32 @@ function closeRecordedClient(client) {
     requireRule(canLock() && current && !current.closure && finalAction, 'This client cannot be closed.');
     current.closure = {at:timestamp(), by:user().id, entry:finalAction.id};
   }, 'Client closed.'));
+}
+
+function approveCompletion(id) {
+  const entry = data.entries.find(item => item.id === id);
+  if (!entry || !canApprove(entry)) return;
+  const finalApproval = approvalLevels.filter(level => !roleApproval(entry,level)).length === 1;
+  change(() => {
+    const current = data.entries.find(item => item.id === id);
+    requireRule(current && canApprove(current),'This completion cannot be approved by this account.');
+    current.approvals ||= [];
+    current.approvals.push({by:user().id,at:timestamp()});
+  },finalApproval ? 'Owner and Editor approved. The next stage is available.' : 'Approval recorded. Waiting for the other role.');
+}
+
+function markCompleted(id) {
+  const entry = data.entries.find(item => item.id === id);
+  if (!entry || !canMarkCompleted(entry)) return;
+  change(() => {
+    const current = data.entries.find(item => item.id === id);
+    requireRule(current && canMarkCompleted(current),'This action cannot be marked Completed by this account.');
+    const at = timestamp();
+    current.edits ||= [];
+    current.edits.push({at,by:user().id,before:{status:current.status},after:{status:'Completed'}});
+    current.status = 'Completed';
+    current.approvals = [{by:user().id,at}];
+  },'Marked Completed. Waiting for the other role to approve.');
 }
 
 function adminAction(type, id) {
@@ -524,6 +580,7 @@ function showEntryDetails(entry) {
   const details = [
     ['Client ID',entry.client], ['Stage',stages[entry.stage - 1]],
     ['Status',entry.status + (locked(entry) ? ' · Locked' : '')],
+    ['Completion approvals',entry.status === 'Completed' ? approvalSummary(entry) : 'Available after completion'],
     ['Recorded by',author(entry.author)], ['Action date',entry.date],
     ['Recorded at',displayTime(entry.at)], ['Access check',access(entry)]
   ];
@@ -543,6 +600,8 @@ function logActionMenu(entry, label) {
   menu.setAttribute('popover','auto');
   const actions = [['View details',() => showEntryDetails(entry)]];
   if (canEdit(entry)) actions.push(['Edit',() => actionForm(entry)]);
+  if (canMarkCompleted(entry)) actions.push(['Mark Completed',() => markCompleted(entry.id)]);
+  if (canApprove(entry)) actions.push(['Approve completion',() => approveCompletion(entry.id)]);
   if (canLock() && !locked(entry)) actions.push(['Lock',() => lockRow(entry.id)]);
   if (owner() && entry.lock) actions.push(['Unlock',() => adminAction('Unlock',entry.id)]);
   if (entry.edits.length) actions.push(['History',() => history(entry)]);
@@ -578,6 +637,10 @@ function renderLogTable() {
     client.append(clientButton);
     if (entry.edits.length) client.append(node('span','Edited','muted process-meta'));
     const status = node('div',entry.status);
+    if (entry.status === 'Completed') {
+      const count = approvalLevels.filter(level => roleApproval(entry,level)).length;
+      status.append(node('span',count + ' of 2 approvals','muted process-meta'));
+    }
     if (locked(entry)) status.append(node('span','Locked','muted process-meta'));
     const check = access(entry);
     if (check !== 'OK') status.append(badge('Access issue','flag process-meta'));
@@ -628,23 +691,22 @@ function renderEvents() {
 }
 function editRole(person) {
   openForm('Edit ' + person.name,[
-    ...stages.slice(2,person.level === 'Contributor' ? 4 : 5).map((label,index) =>
-      field(label,'stage' + (index + 3),input('checkbox',person.stages.includes(index + 3)))),
     field('Sees Summary','summary',input('checkbox',person.summary)),
     field('Active','active',input('checkbox',person.active))
   ],values => change(() => {
     requireRule(owner(),'Only the owner can change roles.');
     const role = data.users.find(item => item.id === person.id);
     requireRule(role && role.level !== 'Owner','This role cannot be changed.');
-    role.stages = [1,2,...[3,4,5].filter(stage => values.has('stage' + stage) && (stage !== 5 || role.level !== 'Contributor'))];
     role.summary = values.has('summary');
     role.active = values.has('active');
   },'Role updated.'));
 }
 function renderRoles() {
   heading('Users & Roles');
-  view.append(table(['Account','Role','Stages','Summary','Status','Actions'],data.users.map(person => [
-    person.name,person.level,person.stages.join(', '),person.summary || person.level !== 'Contributor' ? 'Visible' : 'Hidden',
+  view.append(table(['Account','Role','Stages','Client statuses','Summary','Account status','Actions'],data.users.map(person => [
+    person.name,person.level,'All stages',person.level === 'Owner' ? 'In progress, Completed, Closed (stage 5)' :
+      ['Owner','Editor'].includes(person.level) ? 'In progress, Completed' : 'In progress',
+    person.summary || person.level !== 'Contributor' ? 'Visible' : 'Hidden',
     person.active ? 'Active' : 'Inactive',person.level === 'Owner' ? '' : button('Edit permissions',() => editRole(person))
   ]),'No accounts.'));
 }

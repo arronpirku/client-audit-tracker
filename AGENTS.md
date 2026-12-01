@@ -13,6 +13,13 @@
 - Deleting a client also removes its process entries; preserve its name on existing admin events before removing it. Deleting a process entry removes its edit history and clears a client closure only when that closure points to the deleted entry.
 - Keep source exploration focused with RTK, query Graphify before reading code, and refresh Graphify after code changes.
 
+## Workflow and approval rules
+
+- Every active role can work at all five stages. A client may have only one process entry per stage.
+- New stages must be entered in order. The prior stage must be marked Completed and have approvals from both Owner and Editor before the next stage can be added.
+- Any active role may set In progress. Only Owner or Editor may set Completed; the account marking it Completed records its approval, and the other role must approve separately. Only Owner may set Closed.
+- Editing an existing action cannot change its client or stage. Changes to a completed action clear its approvals and require approval again.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
