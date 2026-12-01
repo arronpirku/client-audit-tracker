@@ -101,7 +101,8 @@ const canWrite = () => user().active;
 const clientFor = id => data.clients.find(client => client.id === id);
 const author = id => data.users.find(person => person.id === id)?.name || 'Unknown';
 const locked = entry => Boolean(entry.lock || clientFor(entry.client)?.closure);
-const canEdit = entry => canWrite() && entry.author === user().id && !locked(entry) && (entry.status !== 'Completed' || canSetCompleted());
+const canEdit = entry => canWrite() && !locked(entry) && (owner() || entry.author === user().id) &&
+  (entry.status !== 'Completed' || canSetCompleted());
 const approvalLevels = ['Owner','Editor'];
 const roleApproval = (entry, level) => (entry.approvals || []).find(approval => data.users.find(person => person.id === approval.by)?.level === level);
 const approvalsComplete = entry => approvalLevels.every(level => roleApproval(entry, level));
@@ -305,9 +306,10 @@ function confirmClose(client, action) {
 
 function actionForm(entry) {
   const editing = Boolean(entry);
+  const canMoveStage = editing && owner();
   const openClients = data.clients.filter(client => !client.closure);
   const client = editing ? null : select(openClients.map(item => [item.id,item.id + ' · ' + item.name]));
-  const stage = editing ? null : select([]);
+  const stage = editing && !canMoveStage ? null : select([]);
   const status = select([]);
   const updateStatuses = current => {
     status.replaceChildren(...statusOptions.filter(item =>
@@ -316,24 +318,30 @@ function actionForm(entry) {
     ).map(item => new Option(item,item)));
     if (current && [...status.options].some(option => option.value === current)) status.value = current;
   };
-  const updateStages = (selected, currentStatus) => {
+  const updateStages = (selected, currentStatus, clientId, original = null, enforceApproval = false) => {
     const available = stages.flatMap((label, index) => {
       const number = index + 1;
-      return allowed(user(), number) && !stageTaken(client.value, number, null) && canEnterStage(client.value, number)
+      return allowed(user(), number) && !stageTaken(clientId, number, original) &&
+        (!enforceApproval || canEnterStage(clientId, number))
         ? [new Option(label, number)] : [];
     });
-    stage.replaceChildren(...(available.length ? available : [new Option(stageUnavailableMessage(client.value), '')]));
+    stage.replaceChildren(...(available.length ? available : [new Option(stageUnavailableMessage(clientId), '')]));
     if (available.some(option => option.value === selected)) stage.value = selected;
     updateStatuses(currentStatus);
   };
   if (!editing) {
-    updateStages('', '');
-    client.onchange = () => updateStages(stage.value, status.value);
+    updateStages('', '', client.value, null, true);
+    client.onchange = () => updateStages(stage.value, status.value, client.value, null, true);
+    stage.onchange = () => updateStatuses(status.value);
+  } else if (canMoveStage) {
+    updateStages(String(entry.stage), entry.status, entry.client, entry);
     stage.onchange = () => updateStatuses(status.value);
   } else updateStatuses(entry.status);
   const fields = editing
-    ? [node('p', 'Editing ' + (clientFor(entry.client)?.name || entry.client) + ' · ' + stages[entry.stage - 1] + '. Client and stage stay fixed.', 'muted')]
+    ? [node('p', 'Editing ' + (clientFor(entry.client)?.name || entry.client) + ' · ' + stages[entry.stage - 1] +
+      (canMoveStage ? '. The Owner can move this action to another unused stage.' : '. Client and stage stay fixed.'), 'muted')]
     : [field('Client','client',client,true), field('Stage','stage',stage,true)];
+  if (canMoveStage) fields.push(field('Stage','stage',stage,true));
   fields.push(field('Status','status',status,true),
     field('Action date','date',input('date',entry?.date || today()),true),
     field('Comments','comment',notes(entry?.comment)));
@@ -352,10 +360,12 @@ function saveAction(values,id) {
     const original = id && data.entries.find(entry => entry.id === id);
     requireRule(!id || (original && canEdit(original)),'This action can no longer be edited.');
     const clientId = original ? original.client : values.get('client');
-    const stage = original ? original.stage : Number(values.get('stage'));
+    const requestedStage = values.get('stage');
+    const stage = original ? (owner() && requestedStage ? Number(requestedStage) : original.stage) : Number(requestedStage);
     const client = clientFor(clientId);
     requireRule(client && !client.closure,'Choose an open client.');
     requireRule(allowed(user(),stage),'Account lacks access to this stage.');
+    requireRule(!id || stage === original.stage || owner(),'Only the Owner can move an action to another stage.');
     requireRule(statusOptions.includes(status) && (status !== 'Completed' || canSetCompleted()) &&
       (status !== 'Closed' || (!id && stage === 5 && canLock())), 'This account cannot set that status.');
     requireRule(!stageTaken(client.id, stage, original),'This client already has an action for ' + stages[stage - 1] + '.');
