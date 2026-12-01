@@ -2,7 +2,7 @@
 
 Open `index.html` in a current browser. The prototype uses plain HTML, CSS and JavaScript with no package install or build step. A local web server can also serve the directory if browser settings restrict storage for local files.
 
-A fresh browser starts with five fictional clients, one at each audit stage. Open Clients to see their current stages and Process Log to see the sample actions. Add another client to try the workflow. Use the demo account switcher to try stage permissions and verify that the Editor can close a client at stage five. Switch to Owner to reopen a client, unlock a row, review admin actions, or change demo permissions.
+A fresh browser starts with five fictional clients, one at each audit stage. Open Clients to see their current stages and Process Log to see the sample actions. Add another client to try the workflow. Use the demo account switcher to try stage permissions. The Editor can record stage-five actions. Only the Owner can close or reopen clients and lock or unlock rows. The Owner can also review admin actions and change demo permissions.
 
 The browser stores records locally. The account switcher simulates roles and provides no authentication or security boundary. Use synthetic data. The prototype has no shared database, document storage, CRM integration, or live user accounts.
 
