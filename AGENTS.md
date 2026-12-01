@@ -6,6 +6,13 @@
 - When `graphify-out/graph.json` exists, start codebase questions with `.tools/bin/graphify query "<question>"`. Use `explain` for a symbol and `path` for a relationship, then read the relevant source lines.
 - Refresh the graph after source changes with `.tools/bin/graphify update .`. The nested Designs checkout is a separate project and is excluded.
 
+## Client and process deletion rules
+
+- Deletion controls are visible only to the Owner, and every destructive handler must check the Owner role again when saving.
+- Require a reason and confirmation before deleting a client or process entry. Record the actor, timestamp, client name, entry ID when relevant, and reason in Admin Actions.
+- Deleting a client also removes its process entries; preserve its name on existing admin events before removing it. Deleting a process entry removes its edit history and clears a client closure only when that closure points to the deleted entry.
+- Keep source exploration focused with RTK, query Graphify before reading code, and refresh Graphify after code changes.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

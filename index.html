@@ -378,6 +378,47 @@ function adminAction(type, id) {
     data.events.push(event);
   },type + ' recorded.'),type);
 }
+function deleteClient(id) {
+  const client = clientFor(id);
+  if (!owner() || !client) return;
+  const count = data.entries.filter(entry => entry.client === id).length;
+  openForm('Delete client', [
+    node('p', 'Permanently delete ' + client.name + ' and its ' + count + ' process ' + (count === 1 ? 'entry' : 'entries') + '? A deletion record will remain in Admin Actions.'),
+    field('Reason','reason',notes(),true)
+  ], values => change(() => {
+    requireRule(owner(),'Only the owner can delete a client.');
+    const current = clientFor(id);
+    const reason = values.get('reason').trim();
+    requireRule(current,'This client no longer exists.');
+    requireRule(reason.length >= 5,'Enter a reason of at least five characters.');
+    const at = timestamp();
+    for (const event of data.events) {
+      if (event.client === id && !event.clientName) event.clientName = current.name;
+    }
+    data.events.push({type:'Delete client',client:id,clientName:current.name,reason,by:user().id,at});
+    data.entries = data.entries.filter(entry => entry.client !== id);
+    data.clients = data.clients.filter(item => item.id !== id);
+  },'Client and its process entries deleted.'),'Delete client');
+}
+function deleteProcess(id) {
+  const entry = data.entries.find(item => item.id === id);
+  if (!owner() || !entry) return;
+  const clientName = clientFor(entry.client)?.name || entry.client;
+  openForm('Delete process entry', [
+    node('p', 'Permanently delete the ' + stages[entry.stage - 1] + ' entry for ' + clientName + ', including its edit history? A deletion record will remain in Admin Actions.'),
+    field('Reason','reason',notes(),true)
+  ], values => change(() => {
+    requireRule(owner(),'Only the owner can delete a process entry.');
+    const current = data.entries.find(item => item.id === id);
+    const client = current && clientFor(current.client);
+    const reason = values.get('reason').trim();
+    requireRule(current && client,'This process entry no longer exists.');
+    requireRule(reason.length >= 5,'Enter a reason of at least five characters.');
+    data.events.push({type:'Delete process',client:client.id,clientName:client.name,entry:id,reason,by:user().id,at:timestamp()});
+    data.entries = data.entries.filter(item => item.id !== id);
+    if (client.closure?.entry === id) delete client.closure;
+  },'Process entry deleted.'),'Delete entry');
+}
 function lockRow(id) {
   openForm('Lock row',[node('p','Lock this action? Only the owner can unlock it.')],() => change(() => {
     const entry = data.entries.find(item => item.id === id);
@@ -505,6 +546,7 @@ function logActionMenu(entry, label) {
   if (canLock() && !locked(entry)) actions.push(['Lock',() => lockRow(entry.id)]);
   if (owner() && entry.lock) actions.push(['Unlock',() => adminAction('Unlock',entry.id)]);
   if (entry.edits.length) actions.push(['History',() => history(entry)]);
+  if (owner()) actions.push(['Delete entry',() => deleteProcess(entry.id)]);
   for (const [name, action] of actions) menu.append(button(name, () => {
     menu.hidePopover();
     action();
@@ -560,6 +602,7 @@ function renderClients() {
     const actions = node('div',undefined,'actions');
     if (client.closure && owner()) actions.append(button('Reopen',() => adminAction('Reopen',client.id)));
     if (!client.closure && latestStage === 5 && canLock()) actions.append(button('Close client',() => closeRecordedClient(client)));
+    if (owner()) actions.append(button('Delete client',() => deleteClient(client.id)));
     return [client.id,client.name,client.owner,latestStage ? badge(stages[latestStage - 1],'stage-' + latestStage) : 'Awaiting first action',
       badge(client.closure ? 'Closed' : 'Open'),client.notes,actions];
   });
@@ -581,7 +624,7 @@ function renderSummary() {
 function renderEvents() {
   heading('Admin Actions');
   view.append(table(['Recorded','Action','Client','Row ID','Account','Reason'],data.events.slice().reverse().map(event =>
-    [displayTime(event.at),event.type,event.client,event.entry || '',author(event.by),event.reason]),'No reopen or unlock actions yet.'));
+    [displayTime(event.at),event.type,event.clientName || clientFor(event.client)?.name || event.client,event.entry || '',author(event.by),event.reason]),'No admin actions yet.'));
 }
 function editRole(person) {
   openForm('Edit ' + person.name,[
