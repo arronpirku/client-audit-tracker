@@ -17,6 +17,32 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .history-edit time{display:block;margin-bottom:8px;font-size:13px}
 .history-changes{display:grid;gap:6px;margin:0;padding-left:18px;line-height:1.45;overflow-wrap:anywhere}
 .history-changes strong{white-space:pre-wrap}
+.process-filters{margin-bottom:12px}
+.process-filters input{flex:1 1 210px;min-width:0}
+.process-table table{min-width:730px;table-layout:fixed}
+.process-table :is(th,td){vertical-align:middle}
+.process-table th:nth-child(1){width:22%}
+.process-table th:nth-child(2){width:16%}
+.process-table th:nth-child(3){width:15%}
+.process-table th:nth-child(4){width:16%}
+.process-table th:nth-child(5){width:23%}
+.process-table th:last-child{width:8%;text-align:right}
+.process-table td:last-child{text-align:right}
+.process-table tbody tr{cursor:pointer}
+.process-table tbody tr:hover,.process-table tbody tr:focus-within{background:#f5f7f8}
+.process-client{padding:0;border:0;background:transparent;font-weight:650;text-align:left;overflow-wrap:anywhere}
+.process-client:hover{text-decoration:underline}
+.process-meta{display:block;margin-top:4px;font-size:13px}
+.process-comment{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.process-menu-toggle{padding:4px 8px;font-size:23px;line-height:1;color:var(--navy)}
+.process-menu[popover]{position:fixed;inset:auto;width:160px;margin:0;padding:5px;border:1px solid var(--line);border-radius:9px;background:white;color:inherit;box-shadow:0 5px 18px #152d4a25}
+.process-menu button{display:block;width:100%;border:0;background:transparent;text-align:left}
+.process-menu button:hover,.process-menu button:focus-visible{background:#f0f4f7}
+#entry-detail-dialog{width:min(570px,calc(100% - 24px))}
+.entry-detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px}
+.entry-detail-grid dt{font-size:13px;color:#4a6177}
+.entry-detail-grid dd{margin:4px 0 0;overflow-wrap:anywhere}
+.entry-detail-comment{white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -32,6 +58,13 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   <h2 id="history-title">Edit history</h2>
   <p id="history-context" class="muted"></p>
   <ol id="history-list" class="history-list" role="list"></ol>
+  <form method="dialog"><button class="primary">Close</button></form>
+</dialog>
+<dialog id="entry-detail-dialog" aria-labelledby="entry-detail-title">
+  <h2 id="entry-detail-title"></h2>
+  <dl id="entry-detail-fields" class="entry-detail-grid"></dl>
+  <h3>Comments</h3>
+  <p id="entry-detail-comment" class="entry-detail-comment"></p>
   <form method="dialog"><button class="primary">Close</button></form>
 </dialog>
 <script>
@@ -56,7 +89,7 @@ const store = {
 };
 const $ = id => document.getElementById(id);
 const account = $('account'), view = $('view'), dialog = $('dialog'), form = $('form');
-let data = store.read(), tab = 'Process Log', filter = {client:'', stage:'', author:''};
+let data = store.read(), tab = 'Process Log', filter = {client:'', stage:'', status:'', author:''};
 let submitAction;
 const user = () => data.users.find(person => person.id === account.value);
 const owner = () => user().level === 'Owner';
@@ -130,7 +163,7 @@ function select(options, current) {
   return element;
 }
 function badge(text, style = '') { return node('span', text, 'badge ' + style); }
-function table(headers, rows, empty) {
+function table(headers, rows, empty, onRowClick) {
   const panel = node('div', undefined, 'panel');
   if (!rows.length) {
     panel.append(node('p', empty, 'empty muted'));
@@ -142,9 +175,12 @@ function table(headers, rows, empty) {
     cell.scope = 'col';
     header.append(cell);
   }
-  for (const values of rows) {
+  for (const [index, values] of rows.entries()) {
     const row = body.insertRow();
     for (const value of values) row.append(node('td', value));
+    if (onRowClick) row.onclick = event => {
+      if (!event.target.closest('button, [popover]')) onRowClick(index);
+    };
   }
   panel.append(grid);
   return panel;
@@ -384,8 +420,14 @@ function history(entry) {
   $('history-dialog').showModal();
 }
 function logRows() {
-  return data.entries.filter(entry => (!filter.client || filter.client === entry.client) &&
-    (!filter.stage || Number(filter.stage) === entry.stage) && (!filter.author || filter.author === entry.author)).slice().reverse();
+  const query = filter.client.trim().toLowerCase();
+  return data.entries.filter(entry => {
+    if (filter.stage && Number(filter.stage) !== entry.stage) return false;
+    if (filter.status && filter.status !== entry.status) return false;
+    if (filter.author && filter.author !== entry.author) return false;
+    return !query || entry.client.toLowerCase().includes(query) ||
+      (clientFor(entry.client)?.name ?? '').toLowerCase().includes(query);
+  }).reverse();
 }
 function exportCsv() {
   const rows = [
@@ -411,14 +453,19 @@ function renderLog() {
   const buttons = [button('Export CSV',exportCsv)];
   if (canWrite() && data.clients.some(client => !client.closure)) buttons.push(button('Add action',() => actionForm(),true));
   heading('Process Log',buttons);
-  const filters = node('div',undefined,'filters panel');
+  const filters = node('div',undefined,'filters panel process-filters');
+  const search = input('search', filter.client);
+  search.placeholder = 'Search by client name or ID';
+  search.setAttribute('aria-label','Search by client name or ID');
+  search.oninput = () => {filter.client = search.value; renderLogTable();};
+  filters.append(search);
   const options = [
-    ['client','Client',data.clients.map(item => [item.id,item.name])],
-    ['stage','Stage',stages.map((label,index) => [index + 1,label])],
-    ['author','Account',data.users.map(item => [item.id,item.name])]
+    ['stage','Stage','All stages',stages.map((label,index) => [index + 1,label])],
+    ['status','Status','All statuses',statusOptions.map(status => [status,status])],
+    ['author','Account','All accounts',data.users.map(item => [item.id,item.name])]
   ];
-  for (const [key,label,choices] of options) {
-    const control = select([['','All ' + label.toLowerCase() + 's'],...choices],filter[key]);
+  for (const [key,label,all,choices] of options) {
+    const control = select([['',all],...choices],filter[key]);
     control.setAttribute('aria-label',label);
     control.onchange = () => {filter[key] = control.value; renderLogTable();};
     filters.append(control);
@@ -426,19 +473,78 @@ function renderLog() {
   view.append(filters,node('div'));
   renderLogTable();
 }
-function renderLogTable() {
-  const rows = logRows().map(entry => {
-    const actions = node('div',undefined,'actions');
-    if (canEdit(entry)) actions.append(button('Edit',() => actionForm(entry)));
-    if (canLock() && !locked(entry)) actions.append(button('Lock',() => lockRow(entry.id)));
-    if (owner() && entry.lock) actions.append(button('Unlock',() => adminAction('Unlock',entry.id)));
-    if (entry.edits.length) actions.append(button('History',() => history(entry)));
-    const check = access(entry);
-    return [entry.date,clientFor(entry.client)?.name || entry.client,badge(stages[entry.stage - 1],'stage-' + entry.stage),
-      entry.status + (locked(entry) ? ' · Locked' : ''),author(entry.author),entry.comment,badge(check,check === 'OK' ? '' : 'flag'),actions];
+function showEntryDetails(entry) {
+  const details = [
+    ['Client ID',entry.client], ['Stage',stages[entry.stage - 1]],
+    ['Status',entry.status + (locked(entry) ? ' · Locked' : '')],
+    ['Recorded by',author(entry.author)], ['Action date',entry.date],
+    ['Recorded at',displayTime(entry.at)], ['Access check',access(entry)]
+  ];
+  $('entry-detail-title').textContent = clientFor(entry.client)?.name || entry.client;
+  $('entry-detail-fields').replaceChildren(...details.map(([label,value]) => {
+    const field = node('div');
+    field.append(node('dt',label), node('dd',value));
+    return field;
+  }));
+  $('entry-detail-comment').textContent = entry.comment || 'No comments.';
+  $('entry-detail-dialog').showModal();
+}
+
+function logActionMenu(entry, label) {
+  const wrapper = node('div'), menu = node('div',undefined,'process-menu');
+  menu.id = 'log-menu-' + entry.id;
+  menu.setAttribute('popover','auto');
+  const actions = [['View details',() => showEntryDetails(entry)]];
+  if (canEdit(entry)) actions.push(['Edit',() => actionForm(entry)]);
+  if (canLock() && !locked(entry)) actions.push(['Lock',() => lockRow(entry.id)]);
+  if (owner() && entry.lock) actions.push(['Unlock',() => adminAction('Unlock',entry.id)]);
+  if (entry.edits.length) actions.push(['History',() => history(entry)]);
+  for (const [name, action] of actions) menu.append(button(name, () => {
+    menu.hidePopover();
+    action();
+  }));
+  const trigger = button('⋯', () => {
+    const rect = trigger.getBoundingClientRect();
+    menu.style.left = Math.max(8, rect.right - 160) + 'px';
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const placeAbove = spaceBelow < 168 && rect.top > spaceBelow;
+    menu.style.top = placeAbove ? 'auto' : rect.bottom + 4 + 'px';
+    menu.style.bottom = placeAbove ? window.innerHeight - rect.top + 4 + 'px' : 'auto';
   });
-  view.lastElementChild.replaceChildren(table(['Date','Client','Stage','Status','Account','Comments','Access check','Actions'],rows,
-    data.clients.length ? 'No actions match these filters.' : 'Add a client in Clients to start recording actions.'));
+  trigger.className = 'process-menu-toggle';
+  trigger.setAttribute('aria-label','Actions for ' + label);
+  trigger.setAttribute('popovertarget',menu.id);
+  wrapper.append(trigger,menu);
+  return wrapper;
+}
+
+function renderLogTable() {
+  const entries = logRows();
+  const rows = entries.map(entry => {
+    const name = clientFor(entry.client)?.name || entry.client;
+    const stage = stages[entry.stage - 1];
+    const label = name + ' · ' + stage;
+    const client = node('div'), clientButton = button(name, () => showEntryDetails(entry));
+    clientButton.className = 'process-client';
+    clientButton.setAttribute('aria-label','View ' + label);
+    client.append(clientButton);
+    if (entry.edits.length) client.append(node('span','Edited','muted process-meta'));
+    const status = node('div',entry.status);
+    if (locked(entry)) status.append(node('span','Locked','muted process-meta'));
+    const check = access(entry);
+    if (check !== 'OK') status.append(badge('Access issue','flag process-meta'));
+    const recorded = node('div',author(entry.author));
+    const date = node('time',entry.date,'muted process-meta');
+    date.dateTime = entry.date;
+    recorded.append(date);
+    return [client,badge(stage,'stage-' + entry.stage),status,recorded,
+      node('div',entry.comment || '—','muted process-comment'),logActionMenu(entry,label)];
+  });
+  const panel = table(['Client','Stage','Status','Recorded by','Comments','Actions'],rows,
+    data.clients.length ? 'No actions match these filters.' : 'Add a client in Clients to start recording actions.',
+    index => showEntryDetails(entries[index]));
+  panel.classList.add('process-table');
+  view.lastElementChild.replaceChildren(panel);
 }
 function renderClients() {
   heading('Clients',canWrite() ? [button('Add client',addClient,true)] : []);
