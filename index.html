@@ -130,6 +130,17 @@ const canEnterStage = (clientId, stage) => stage === 1 || (() => {
   const previous = data.entries.find(entry => entry.client === clientId && entry.stage === stage - 1);
   return previous?.status === 'Completed' && approvalsComplete(previous);
 })();
+const canMoveEntryStage = (entry, stage) => entry.stage === stage ||
+  (entry.status === 'Completed' && approvalsComplete(entry) && canEnterStage(entry.client,stage));
+const nextUnrecordedStage = clientId => stages.findIndex((_,index) =>
+  !data.entries.some(entry => entry.client === clientId && entry.stage === index + 1)
+) + 1 || null;
+function stagePrerequisiteLabel(clientId, stage, original = null) {
+  if (original ? canMoveEntryStage(original,stage) : canEnterStage(clientId,stage)) return '';
+  if (original && (original.status !== 'Completed' || !approvalsComplete(original))) return ' · current stage needs approval';
+  const previous = data.entries.find(entry => entry.client === clientId && entry.stage === stage - 1);
+  return previous?.status === 'Completed' ? ' · approval required' : ' · complete previous stage first';
+}
 function stageUnavailableMessage(clientId) {
   const next = stages.findIndex((_,index) => !data.entries.some(entry => entry.client === clientId && entry.stage === index + 1));
   if (next < 0) return 'All stages recorded';
@@ -346,20 +357,20 @@ function actionForm(entry) {
     ).map(item => new Option(item,item)));
     if (current && [...status.options].some(option => option.value === current)) status.value = current;
   };
-  const updateStages = (selected, currentStatus, clientId, original = null, enforceApproval = false) => {
+  const updateStages = (selected, currentStatus, clientId, original = null) => {
+    const nextStage = original ? null : nextUnrecordedStage(clientId);
     const available = stages.flatMap((label, index) => {
       const number = index + 1;
-      return allowed(user(), number) && !stageTaken(clientId, number, original) &&
-        (!enforceApproval || canEnterStage(clientId, number))
-        ? [new Option(label, number)] : [];
+      if (!allowed(user(),number) || stageTaken(clientId,number,original) || (!original && number !== nextStage)) return [];
+      return [new Option(label + stagePrerequisiteLabel(clientId,number,original),number)];
     });
     stage.replaceChildren(...(available.length ? available : [new Option(stageUnavailableMessage(clientId), '')]));
     if (available.some(option => option.value === selected)) stage.value = selected;
     updateStatuses(currentStatus);
   };
   if (!editing) {
-    updateStages('', '', client.value, null, true);
-    client.onchange = () => updateStages(stage.value, status.value, client.value, null, true);
+    updateStages('', '', client.value);
+    client.onchange = () => updateStages(stage.value, status.value, client.value);
     stage.onchange = () => updateStatuses(status.value);
   } else if (canMoveStage) {
     updateStages(String(entry.stage), entry.status, entry.client, entry);
@@ -367,7 +378,7 @@ function actionForm(entry) {
   } else updateStatuses(entry.status);
   const fields = editing
     ? [node('p', 'Editing ' + (clientFor(entry.client)?.name || entry.client) + ' · ' + stages[entry.stage - 1] +
-      (canMoveStage ? '. The Owner can move this action to another unused stage.' : '. Client and stage stay fixed.'), 'muted')]
+      (canMoveStage ? '. The Owner can move this action to another unused stage after approval.' : '. Client and stage stay fixed.'), 'muted')]
     : [field('Client','client',client,true), field('Stage','stage',stage,true)];
   if (canMoveStage) fields.push(field('Stage','stage',stage,true));
   fields.push(field('Status','status',status,true),
@@ -397,7 +408,9 @@ function saveAction(values,id) {
     requireRule(statusOptions.includes(status) && (status !== 'Completed' || canSetCompleted()) &&
       (status !== 'Closed' || (!id && stage === 5 && canLock())), 'This account cannot set that status.');
     requireRule(!stageTaken(client.id, stage, original),'This client already has an action for ' + stages[stage - 1] + '.');
-    requireRule(id || canEnterStage(client.id,stage), 'The previous stage must be completed and approved by the Owner or Editor before proceeding.');
+    requireRule(id ? canMoveEntryStage(original,stage) : canEnterStage(client.id,stage), id
+      ? 'The current stage must be completed and approved by the Owner or Editor before changing stages.'
+      : 'The previous stage must be completed and approved by the Owner or Editor before proceeding.');
     const updates = {client:client.id,stage,status,date:values.get('date'),comment:values.get('comment').trim()};
     const at = timestamp();
     if (id) {
