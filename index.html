@@ -78,8 +78,9 @@ const store = {
     if (data) {
       const state = JSON.parse(data);
       const demoContributor = state.users?.find(person => person.id === 'approver');
-      if (demoContributor && demoContributor.level !== 'Contributor') {
+      if (demoContributor && (demoContributor.level !== 'Contributor' || demoContributor.name !== 'Contributor')) {
         demoContributor.level = 'Contributor';
+        demoContributor.name = 'Contributor';
         localStorage.setItem(key,JSON.stringify(state));
       }
       return state;
@@ -89,7 +90,7 @@ const store = {
       users: [
         {id:'owner', name:'Owner', level:'Owner', stages:[1,2,3,4,5], active:true, summary:true},
         {id:'reviewer', name:'Demo Editor', level:'Editor', stages:[1,2,3,4,5], active:true, summary:true},
-        {id:'approver', name:'Demo Approver', level:'Contributor', stages:[1,2,3], active:true, summary:false},
+        {id:'approver', name:'Contributor', level:'Contributor', stages:[1,2,3], active:true, summary:false},
         {id:'contributor', name:'Demo Contributor', level:'Contributor', stages:[1,2], active:true, summary:false}
       ]
     };
