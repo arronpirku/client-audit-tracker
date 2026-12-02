@@ -75,7 +75,16 @@ const key = 'client-audit-tracker-v1';
 const store = {
   read() {
     const data = localStorage.getItem(key);
-    return data ? JSON.parse(data) : {
+    if (data) {
+      const state = JSON.parse(data);
+      const demoContributor = state.users?.find(person => person.id === 'approver');
+      if (demoContributor && demoContributor.level !== 'Contributor') {
+        demoContributor.level = 'Contributor';
+        localStorage.setItem(key,JSON.stringify(state));
+      }
+      return state;
+    }
+    return {
       clients: [], entries: [], events: [], nextClient: 1,
       users: [
         {id:'owner', name:'Owner', level:'Owner', stages:[1,2,3,4,5], active:true, summary:true},
@@ -106,13 +115,16 @@ const canEdit = entry => canWrite() && !locked(entry) && (owner() || entry.autho
   (entry.status !== 'Completed' || canSetCompleted());
 const approvalLevels = ['Owner','Editor'];
 const roleApproval = (entry, level) => (entry.approvals || []).find(approval => data.users.find(person => person.id === approval.by)?.level === level);
-const approvalsComplete = entry => approvalLevels.every(level => roleApproval(entry, level));
-const approvalSummary = entry => approvalLevels.map(level => {
-  const approval = roleApproval(entry, level);
-  return level + (approval ? ' approved by ' + author(approval.by) + ' at ' + displayTime(approval.at) : ' approval pending');
-}).join(' · ');
+const approvedRole = entry => approvalLevels.map(level => roleApproval(entry,level)).find(Boolean);
+const approvalsComplete = entry => Boolean(approvedRole(entry));
+const approvalSummary = entry => {
+  const approval = approvedRole(entry);
+  if (!approval) return 'Waiting for one approval from Owner or Editor';
+  const level = data.users.find(person => person.id === approval.by)?.level || 'Approver';
+  return 'Approved by ' + author(approval.by) + ' (' + level + ') at ' + displayTime(approval.at);
+};
 const canMarkCompleted = entry => canSetCompleted() && entry.status === 'In progress' && !locked(entry);
-const canApprove = entry => canSetCompleted() && entry.status === 'Completed' && !roleApproval(entry, user().level) && !locked(entry);
+const canApprove = entry => canSetCompleted() && entry.status === 'Completed' && !approvalsComplete(entry) && !locked(entry);
 const canEnterStage = (clientId, stage) => stage === 1 || (() => {
   const previous = data.entries.find(entry => entry.client === clientId && entry.stage === stage - 1);
   return previous?.status === 'Completed' && approvalsComplete(previous);
@@ -123,7 +135,7 @@ function stageUnavailableMessage(clientId) {
   if (next === 0) return 'No stages available';
   const previous = data.entries.find(entry => entry.client === clientId && entry.stage === next);
   if (previous?.status !== 'Completed') return 'Complete ' + stages[next - 1] + ' before continuing';
-  if (!approvalsComplete(previous)) return 'Waiting for Owner and Editor approval on ' + stages[next - 1];
+  if (!approvalsComplete(previous)) return 'Waiting for Owner or Editor approval on ' + stages[next - 1];
   return 'No stages available';
 }
 const timestamp = () => new Date().toISOString();
@@ -384,7 +396,7 @@ function saveAction(values,id) {
     requireRule(statusOptions.includes(status) && (status !== 'Completed' || canSetCompleted()) &&
       (status !== 'Closed' || (!id && stage === 5 && canLock())), 'This account cannot set that status.');
     requireRule(!stageTaken(client.id, stage, original),'This client already has an action for ' + stages[stage - 1] + '.');
-    requireRule(id || canEnterStage(client.id,stage), 'The previous stage must be completed and approved by both the Owner and Editor before proceeding.');
+    requireRule(id || canEnterStage(client.id,stage), 'The previous stage must be completed and approved by the Owner or Editor before proceeding.');
     const updates = {client:client.id,stage,status,date:values.get('date'),comment:values.get('comment').trim()};
     const at = timestamp();
     if (id) {
@@ -420,14 +432,14 @@ function closeRecordedClient(client) {
 function approveCompletion(id) {
   const entry = data.entries.find(item => item.id === id);
   if (!entry || !canApprove(entry)) return;
-  const finalApproval = approvalLevels.filter(level => !roleApproval(entry,level)).length === 1;
+  const finalApproval = !approvalsComplete(entry);
   change(() => {
     const current = data.entries.find(item => item.id === id);
     requireRule(current && canApprove(current),'This completion cannot be approved by this account.');
     current.approvals ||= [];
     const at = timestamp();
     current.approvals.push({by:user().id,at,stage:current.stage,comment:current.comment});
-  },finalApproval ? 'Owner and Editor approved. The next stage is available.' : 'Approval recorded. Waiting for the other role.');
+  },finalApproval && entry.stage < stages.length ? 'Approval recorded. The next stage is available.' : 'Completion approved.');
 }
 
 function markCompleted(id) {
@@ -752,8 +764,8 @@ function renderLogTable() {
     } else client.append(name);
     const status = node('div',record.status || '—');
     if (record.status === 'Completed' && record.entry) {
-      const count = approvalLevels.filter(level => roleApproval(record.entry,level)).length;
-      status.append(node('span',count + ' of 2 approvals','muted process-meta'));
+      const approval = approvedRole(record.entry);
+      status.append(node('span',approval ? 'Approved by ' + author(approval.by) : 'Needs 1 Owner or Editor approval','muted process-meta'));
     }
     if (record.entry && locked(record.entry)) status.append(node('span','Locked','muted process-meta'));
     if (record.entry && access(record.entry) !== 'OK') status.append(badge('Access issue','flag process-meta'));

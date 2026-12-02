@@ -16,8 +16,8 @@
 ## Workflow and approval rules
 
 - Every active role can work at all five stages. A client may have only one process entry per stage.
-- New stages must be entered in order. The prior stage must be marked Completed and have approvals from both Owner and Editor before the next stage can be added.
-- Any active role may set In progress. Only Owner or Editor may set Completed; the account marking it Completed records its approval, and the other role must approve separately. Only Owner may set Closed.
+- New stages must be entered in order. The prior stage must be marked Completed and approved once by either Owner or Editor before the next stage can be added.
+- Any active role may set In progress. Only Owner or Editor may set Completed; a single approval from either role is enough. Only Owner may set Closed.
 - Non-Owner edits cannot change an action's client or stage. The Owner may move an action to another unused stage as an override, while the client stays fixed; changing a completed action clears its approvals and requires approval again.
 
 ## Process Log and history
