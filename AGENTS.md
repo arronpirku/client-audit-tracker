@@ -18,7 +18,8 @@
 - Every active role can work at all five stages. A client may have only one process entry per stage.
 - New stages must be entered in order. The prior stage must be marked Completed and approved once by either Owner or Editor before the next stage can be added.
 - Any active role may set In progress. Only Owner or Editor may set Completed; a single approval from either role is enough. Only Owner may set Closed.
-- Non-Owner edits cannot change an action's client or stage. The Owner may move an action to another unused stage only when the current stage is Completed and approved by either Owner or Editor, and the destination's preceding stage satisfies the same approval gate. The client stays fixed.
+- Only Owner and Editor may move an existing action to another unused stage. They may choose any unused stage without approval; other active roles can only add the next stage after its predecessor is Completed and approved by either Owner or Editor. A client stays fixed during edits.
+- The Users & Roles admin view is Owner-only. The Owner can assign Owner, Editor, Approver, or Contributor access and revoke or restore account access; changes must leave at least one active Owner.
 
 ## Process Log and history
 

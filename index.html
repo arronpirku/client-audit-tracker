@@ -105,6 +105,8 @@ const user = () => data.users.find(person => person.id === account.value);
 const owner = () => user().level === 'Owner';
 const canSeeProcessHistory = () => user()?.active && ['Owner','Editor'].includes(user().level);
 const summary = () => owner() || user().level === 'Editor' || user().summary;
+const canMoveAcrossStages = () => user()?.active && ['Owner','Editor'].includes(user().level);
+const accessLevels = ['Owner','Editor','Approver','Contributor'];
 const allowed = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length;
 const canSetCompleted = () => user()?.active && ['Owner','Editor'].includes(user().level);
 const canLock = () => owner() && allowed(user(), 5);
@@ -130,7 +132,7 @@ const canEnterStage = (clientId, stage) => stage === 1 || (() => {
   const previous = data.entries.find(entry => entry.client === clientId && entry.stage === stage - 1);
   return previous?.status === 'Completed' && approvalsComplete(previous);
 })();
-const canMoveEntryStage = (entry, stage) => entry.stage === stage ||
+const canMoveEntryStage = (entry, stage) => entry.stage === stage || canMoveAcrossStages() ||
   (entry.status === 'Completed' && approvalsComplete(entry) && canEnterStage(entry.client,stage));
 const nextUnrecordedStage = clientId => stages.findIndex((_,index) =>
   !data.entries.some(entry => entry.client === clientId && entry.stage === index + 1)
@@ -345,7 +347,7 @@ function confirmClose(client, action) {
 
 function actionForm(entry) {
   const editing = Boolean(entry);
-  const canMoveStage = editing && owner();
+  const canMoveStage = editing && canMoveAcrossStages();
   const openClients = data.clients.filter(client => !client.closure);
   const client = editing ? null : select(openClients.map(item => [item.id,item.id + ' · ' + item.name]));
   const stage = editing && !canMoveStage ? null : select([]);
@@ -378,7 +380,7 @@ function actionForm(entry) {
   } else updateStatuses(entry.status);
   const fields = editing
     ? [node('p', 'Editing ' + (clientFor(entry.client)?.name || entry.client) + ' · ' + stages[entry.stage - 1] +
-      (canMoveStage ? '. The Owner can move this action to another unused stage after approval.' : '. Client and stage stay fixed.'), 'muted')]
+      (canMoveStage ? '. Owner and Editor can move this action to any unused stage without approval.' : '. Client and stage stay fixed.'), 'muted')]
     : [field('Client','client',client,true), field('Stage','stage',stage,true)];
   if (canMoveStage) fields.push(field('Stage','stage',stage,true));
   fields.push(field('Status','status',status,true),
@@ -393,6 +395,35 @@ function actionForm(entry) {
   });
 }
 
+function moveStageForm(entry) {
+  if (!canMoveAcrossStages() || locked(entry)) return;
+  const options = stages.flatMap((label,index) => {
+    const stage = index + 1;
+    return stage !== entry.stage && !stageTaken(entry.client,stage,entry) ? [[String(stage),label]] : [];
+  });
+  if (!options.length) return;
+  const stage = select(options);
+  openForm('Move action stage',[
+    node('p','Only Owner and Editor can move an action across stages. This move does not require approval.','muted'),
+    field('New stage','stage',stage,true)
+  ],values => change(() => {
+    requireRule(canMoveAcrossStages(),'Only the Owner or Editor can move an action between stages.');
+    const current = data.entries.find(item => item.id === entry.id);
+    requireRule(current && !locked(current),'This action can no longer be moved.');
+    const nextStage = Number(values.get('stage'));
+    requireRule(Number.isInteger(nextStage) && nextStage >= 1 && nextStage <= stages.length,'Choose a valid stage.');
+    requireRule(!stageTaken(current.client,nextStage,current),'This client already has an action for ' + stages[nextStage - 1] + '.');
+    if (nextStage === current.stage) return;
+    const at = timestamp();
+    const before = {client:current.client,stage:current.stage,status:current.status,date:current.date,comment:current.comment};
+    const after = {...before,stage:nextStage};
+    current.edits.push({at,by:user().id,before,after});
+    current.stage = nextStage;
+    current.approvals = current.status === 'Completed'
+      ? [{by:user().id,at,stage:nextStage,comment:current.comment}] : [];
+  },'Stage moved.'));
+}
+
 function saveAction(values,id) {
   const status = values.get('status');
   change(() => {
@@ -400,11 +431,11 @@ function saveAction(values,id) {
     requireRule(!id || (original && canEdit(original)),'This action can no longer be edited.');
     const clientId = original ? original.client : values.get('client');
     const requestedStage = values.get('stage');
-    const stage = original ? (owner() && requestedStage ? Number(requestedStage) : original.stage) : Number(requestedStage);
+    const stage = original ? (canMoveAcrossStages() && requestedStage ? Number(requestedStage) : original.stage) : Number(requestedStage);
     const client = clientFor(clientId);
     requireRule(client && !client.closure,'Choose an open client.');
     requireRule(allowed(user(),stage),'Account lacks access to this stage.');
-    requireRule(!id || stage === original.stage || owner(),'Only the Owner can move an action to another stage.');
+    requireRule(!id || stage === original.stage || canMoveAcrossStages(),'Only the Owner or Editor can move an action to another stage.');
     requireRule(statusOptions.includes(status) && (status !== 'Completed' || canSetCompleted()) &&
       (status !== 'Closed' || (!id && stage === 5 && canLock())), 'This account cannot set that status.');
     requireRule(!stageTaken(client.id, stage, original),'This client already has an action for ' + stages[stage - 1] + '.');
@@ -738,6 +769,10 @@ function logActionMenu(record, label) {
   if (entry) actions.push(['View details',() => showEntryDetails(entry)]);
   if (canSeeProcessHistory()) actions.push(['History',() => history(record.clientId)]);
   if (entry && canEdit(entry)) actions.push(['Edit',() => actionForm(entry)]);
+  if (entry && canMoveAcrossStages() && !canEdit(entry) && !locked(entry) && stages.some((_,index) =>
+    index + 1 !== entry.stage && !stageTaken(entry.client,index + 1,entry))) {
+    actions.push(['Move stage',() => moveStageForm(entry)]);
+  }
   if (entry && canMarkCompleted(entry)) actions.push(['Mark Completed',() => markCompleted(entry.id)]);
   if (entry && canApprove(entry)) actions.push(['Approve completion',() => approveCompletion(entry.id)]);
   if (entry && canLock() && !locked(entry)) actions.push(['Lock',() => lockRow(entry.id)]);
@@ -834,24 +869,32 @@ function renderEvents() {
     [displayTime(event.at),event.type,event.clientName || clientFor(event.client)?.name || event.client,event.entry || '',author(event.by),event.reason]),'No admin actions yet.'));
 }
 function editRole(person) {
+  if (!owner()) return;
   openForm('Edit ' + person.name,[
+    field('Access level','level',select(accessLevels.map(level => [level,level]),person.level)),
     field('Sees Summary','summary',input('checkbox',person.summary)),
-    field('Active','active',input('checkbox',person.active))
+    field('Account access active','active',input('checkbox',person.active))
   ],values => change(() => {
     requireRule(owner(),'Only the owner can change roles.');
     const role = data.users.find(item => item.id === person.id);
-    requireRule(role && role.level !== 'Owner','This role cannot be changed.');
+    const level = values.get('level');
+    const active = values.has('active');
+    requireRule(role && accessLevels.includes(level),'Choose a valid access level.');
+    requireRule(data.users.some(item => item.id !== role.id && item.level === 'Owner' && item.active) ||
+      (level === 'Owner' && active),'At least one active Owner must remain.');
+    role.level = level;
     role.summary = values.has('summary');
-    role.active = values.has('active');
-  },'Role updated.'));
+    role.active = active;
+  },'Access level updated.'));
 }
 function renderRoles() {
   heading('Users & Roles');
-  view.append(table(['Account','Role','Stages','Client statuses','Summary','Account status','Actions'],data.users.map(person => [
+  view.append(node('p','Assign an access level or revoke account access. At least one active Owner must remain.','muted'));
+  view.append(table(['Account','Access level','Stages','Client statuses','Summary','Account status','Actions'],data.users.map(person => [
     person.name,person.level,'All stages',person.level === 'Owner' ? 'In progress, Completed, Closed (stage 5)' :
       ['Owner','Editor'].includes(person.level) ? 'In progress, Completed' : 'In progress',
     person.summary || person.level !== 'Contributor' ? 'Visible' : 'Hidden',
-    person.active ? 'Active' : 'Inactive',person.level === 'Owner' ? '' : button('Edit permissions',() => editRole(person))
+    person.active ? 'Active' : 'Access revoked',button('Manage access',() => editRole(person))
   ]),'No accounts.'));
 }
 function render() {
