@@ -6,6 +6,7 @@
 <title>Client Audit Tracker</title>
 <style>
 :root{font:15px system-ui,sans-serif;color:#152d4a;background:#fbfcfd;--line:#d8e2eb;--navy:#173654;--gold:#c6ae78}*{box-sizing:border-box}body{margin:0}header{background:#fbfcfd;color:var(--navy);border-bottom:3px solid var(--gold);padding:22px max(24px,calc((100vw - 1160px)/2));display:flex;justify-content:space-between;align-items:center;gap:20px}header strong{font-size:19px}header label{display:flex;align-items:center;gap:9px}main{max-width:1208px;margin:auto;padding:36px 24px}nav,.actions,.filters{display:flex;gap:8px;flex-wrap:wrap}nav{border-bottom:1px solid var(--line);padding-bottom:12px}h1{font-size:34px;letter-spacing:-.04em;margin:0}h2{margin-top:0}.heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:30px 0 18px;flex-wrap:wrap}button,input,select,textarea{font:inherit;border:1px solid #8d9fb2;border-radius:7px;padding:8px 10px;background:white;color:inherit}button{cursor:pointer}button:hover{border-color:var(--navy)}button.primary,nav button[aria-current]{background:var(--navy);color:white;border-color:var(--navy)}.panel{border:1px solid var(--line);background:white;border-radius:13px;overflow:auto}.filters{padding:14px;border-bottom:1px solid var(--line)}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:13px 14px;border-bottom:1px solid #e3eaf0;vertical-align:top}th{color:#354e68;font-size:13px;background:#f5f7f8}tr:last-child td{border-bottom:0}.badge{display:inline-block;border-radius:16px;padding:4px 9px;background:#f0f4f7;font-size:13px}.flag{background:#fae6d9;color:#843d20}.stage-1{background:#DCEAF7}.stage-2{background:#F2CFEE}.stage-3{background:#FFFF00}.stage-4{background:#B4E5A2}.stage-5{background:#FBE3D6}.muted{color:#4a6177}.empty{padding:24px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}.card{padding:17px}.card strong{display:block;font-size:28px;margin-top:5px}dialog{width:min(460px,calc(100% - 24px));border:1px solid var(--line);border-radius:12px;padding:24px;color:inherit}dialog::backdrop{background:#152d4ab0}form label{display:grid;gap:5px;margin:11px 0}form label:has(input[type=checkbox]){display:flex;align-items:center}textarea{resize:vertical}#feedback{margin:14px 0;color:#173654}#feedback:empty{display:none}#error{color:#a12920}footer{margin-top:24px;font-size:13px}@media(max-width:540px){header{align-items:flex-start;flex-direction:column}main{padding:22px 14px}}
+form fieldset.stage-access{border:1px solid var(--line);border-radius:8px;padding:8px 14px;margin:12px 0}form fieldset.stage-access legend{font-weight:650;padding:0 5px}form fieldset.stage-access label{display:flex;align-items:center;gap:8px;margin:6px 0}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
 .brand{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}.brand img{display:block;width:210px;max-width:100%;height:auto}
 #history-dialog{width:min(760px,calc(100% - 24px));max-height:calc(100% - 32px);overflow-y:auto}
@@ -77,12 +78,27 @@ const store = {
     const data = localStorage.getItem(key);
     if (data) {
       const state = JSON.parse(data);
+      let accessUpdated = false;
+      const defaultStages = {Owner:[1,2,3,4,5],Editor:[1,2,3,4,5],Approver:[1,2,3],Contributor:[1,2]};
+      for (const person of state.users || []) {
+        if (!Array.isArray(person.stages)) {
+          person.stages = [...(defaultStages[person.level] || [])];
+          accessUpdated = true;
+        } else {
+          const validStages = [...new Set(person.stages.filter(stage => Number.isInteger(stage) && stage >= 1 && stage <= 5))];
+          if (validStages.length !== person.stages.length) {
+            person.stages = validStages;
+            accessUpdated = true;
+          }
+        }
+      }
       const demoApprover = state.users?.find(person => person.id === 'approver');
       if (demoApprover && (demoApprover.level !== 'Approver' || demoApprover.name !== 'Demo Approver')) {
         demoApprover.level = 'Approver';
         demoApprover.name = 'Demo Approver';
         localStorage.setItem(key,JSON.stringify(state));
       }
+      if (accessUpdated) localStorage.setItem(key,JSON.stringify(state));
       return state;
     }
     return {
@@ -107,14 +123,15 @@ const canSeeProcessHistory = () => user()?.active && ['Owner','Editor'].includes
 const summary = () => owner() || user().level === 'Editor' || user().summary;
 const canMoveAcrossStages = () => user()?.active && ['Owner','Editor'].includes(user().level);
 const accessLevels = ['Owner','Editor','Approver','Contributor'];
-const allowed = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length;
+const allowed = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length &&
+  (person.level === 'Owner' || (Array.isArray(person.stages) && person.stages.includes(stage)));
 const canSetCompleted = () => user()?.active && ['Owner','Editor'].includes(user().level);
 const canLock = () => owner() && allowed(user(), 5);
 const canWrite = () => user().active;
 const clientFor = id => data.clients.find(client => client.id === id);
 const author = id => data.users.find(person => person.id === id)?.name || 'Unknown';
 const locked = entry => Boolean(entry.lock || clientFor(entry.client)?.closure);
-const canEdit = entry => canWrite() && !locked(entry) && (owner() || entry.author === user().id) &&
+const canEdit = entry => canWrite() && allowed(user(),entry.stage) && !locked(entry) && (owner() || entry.author === user().id) &&
   (entry.status !== 'Completed' || canSetCompleted());
 const approvalLevels = ['Owner','Editor'];
 const roleApproval = (entry, level) => (entry.approvals || []).find(approval => data.users.find(person => person.id === approval.by)?.level === level);
@@ -126,8 +143,8 @@ const approvalSummary = entry => {
   const level = data.users.find(person => person.id === approval.by)?.level || 'Approver';
   return 'Approved by ' + author(approval.by) + ' (' + level + ') at ' + displayTime(approval.at);
 };
-const canMarkCompleted = entry => canSetCompleted() && entry.status === 'In progress' && !locked(entry);
-const canApprove = entry => canSetCompleted() && entry.status === 'Completed' && !approvalsComplete(entry) && !locked(entry);
+const canMarkCompleted = entry => canSetCompleted() && allowed(user(),entry.stage) && entry.status === 'In progress' && !locked(entry);
+const canApprove = entry => canSetCompleted() && allowed(user(),entry.stage) && entry.status === 'Completed' && !approvalsComplete(entry) && !locked(entry);
 const canEnterStage = (clientId, stage) => stage === 1 || (() => {
   const previous = data.entries.find(entry => entry.client === clientId && entry.stage === stage - 1);
   return previous?.status === 'Completed' && approvalsComplete(previous);
@@ -347,7 +364,7 @@ function confirmClose(client, action) {
 
 function actionForm(entry) {
   const editing = Boolean(entry);
-  const canMoveStage = editing && canMoveAcrossStages();
+  const canMoveStage = editing && canMoveAcrossStages() && allowed(user(),entry.stage);
   const openClients = data.clients.filter(client => !client.closure);
   const client = editing ? null : select(openClients.map(item => [item.id,item.id + ' · ' + item.name]));
   const stage = editing && !canMoveStage ? null : select([]);
@@ -400,10 +417,10 @@ function actionForm(entry) {
 }
 
 function moveStageForm(entry) {
-  if (!canMoveAcrossStages() || locked(entry)) return;
+  if (!canMoveAcrossStages() || !allowed(user(),entry.stage) || locked(entry)) return;
   const options = stages.flatMap((label,index) => {
     const stage = index + 1;
-    if (stage === entry.stage) return [];
+    if (stage === entry.stage || !allowed(user(),stage)) return [];
     const occupiedEntry = data.entries.find(item => item.id !== entry.id && item.client === entry.client && item.stage === stage);
     if (occupiedEntry && locked(occupiedEntry)) return [];
     const occupied = Boolean(occupiedEntry);
@@ -420,6 +437,7 @@ function moveStageForm(entry) {
     requireRule(current && !locked(current),'This action can no longer be moved.');
     const nextStage = Number(values.get('stage'));
     requireRule(Number.isInteger(nextStage) && nextStage >= 1 && nextStage <= stages.length,'Choose a valid stage.');
+    requireRule(allowed(user(),nextStage),'Account lacks access to the selected stage.');
     const replaced = data.entries.find(item => item.id !== current.id && item.client === current.client && item.stage === nextStage);
     requireRule(!replaced || !locked(replaced),'Unlock the existing stage entry before replacing it.');
     if (nextStage === current.stage) return;
@@ -449,6 +467,7 @@ function saveAction(values,id) {
   change(() => {
     const original = id && data.entries.find(entry => entry.id === id);
     requireRule(!id || (original && canEdit(original)),'This action can no longer be edited.');
+    requireRule(!id || allowed(user(),original.stage),'Account lacks access to the current stage.');
     const clientId = original ? original.client : values.get('client');
     const requestedStage = values.get('stage');
     const stage = original ? (canMoveAcrossStages() && requestedStage ? Number(requestedStage) : original.stage) : Number(requestedStage);
@@ -820,8 +839,7 @@ function logActionMenu(record, label) {
   if (entry) actions.push(['View details',() => showEntryDetails(entry)]);
   if (canSeeProcessHistory()) actions.push(['History',() => history(record.clientId)]);
   if (entry && canEdit(entry)) actions.push(['Edit',() => actionForm(entry)]);
-  if (entry && canMoveAcrossStages() && !canEdit(entry) && !locked(entry) && stages.some((_,index) =>
-    index + 1 !== entry.stage && !stageTaken(entry.client,index + 1,entry))) {
+  if (entry && canMoveAcrossStages() && allowed(user(),entry.stage) && !canEdit(entry) && !locked(entry) && stages.length > 1) {
     actions.push(['Move stage',() => moveStageForm(entry)]);
   }
   if (entry && canMarkCompleted(entry)) actions.push(['Mark Completed',() => markCompleted(entry.id)]);
@@ -916,13 +934,45 @@ function renderSummary() {
 }
 function renderEvents() {
   heading('Admin Actions');
-  view.append(table(['Recorded','Action','Client','Row ID','Account','Reason'],data.events.slice().reverse().map(event =>
-    [displayTime(event.at),event.type,event.clientName || clientFor(event.client)?.name || event.client,event.entry || '',author(event.by),event.reason]),'No admin actions yet.'));
+  view.append(table(['Recorded','Action','Client','Row ID','Account','Reason','Actions'],data.events.slice().reverse().map(event =>
+    [displayTime(event.at),event.type,event.clientName || clientFor(event.client)?.name || event.client,event.entry || '',author(event.by),event.reason,
+      button('Delete',() => deleteAdminAction(event))]),'No admin actions yet.'));
+}
+function deleteAdminAction(event) {
+  if (!owner()) return;
+  const identity = {type:event.type,at:event.at,entry:event.entry,client:event.client,by:event.by};
+  openForm('Delete admin action',[
+    node('p','Permanently delete this Admin Actions record? It will be removed from the admin log and cannot be restored.'),
+    field('Reason','reason',notes(),true)
+  ],values => change(() => {
+    requireRule(owner(),'Only the Owner can delete admin actions.');
+    const index = data.events.findIndex(item => item.type === identity.type && item.at === identity.at &&
+      item.entry === identity.entry && item.client === identity.client && item.by === identity.by);
+    requireRule(index >= 0,'This admin action no longer exists.');
+    requireRule(values.get('reason').trim().length >= 5,'Enter a reason of at least five characters.');
+    data.events.splice(index,1);
+  },'Admin action deleted.'),'Delete action');
+}
+function stageAccessField(person) {
+  const group = node('fieldset',undefined,'stage-access');
+  group.append(node('legend','Stage access'));
+  if (person.level === 'Owner') group.append(node('p','Owner accounts always retain access to all stages.','muted'));
+  stages.forEach((stage,index) => {
+    const number = index + 1;
+    const control = input('checkbox',person.level === 'Owner' || person.stages?.includes(number));
+    control.name = 'stageAccess' + number;
+    if (person.level === 'Owner') control.disabled = true;
+    const label = node('label',stage);
+    label.append(control);
+    group.append(label);
+  });
+  return group;
 }
 function editRole(person) {
   if (!owner()) return;
   openForm('Edit ' + person.name,[
     field('Access level','level',select(accessLevels.map(level => [level,level]),person.level)),
+    stageAccessField(person),
     field('Sees Summary','summary',input('checkbox',person.summary)),
     field('Account access active','active',input('checkbox',person.active))
   ],values => change(() => {
@@ -930,19 +980,24 @@ function editRole(person) {
     const role = data.users.find(item => item.id === person.id);
     const level = values.get('level');
     const active = values.has('active');
+    const selectedStages = stages.flatMap((_,index) => values.has('stageAccess' + (index + 1)) ? [index + 1] : []);
     requireRule(role && accessLevels.includes(level),'Choose a valid access level.');
     requireRule(data.users.some(item => item.id !== role.id && item.level === 'Owner' && item.active) ||
       (level === 'Owner' && active),'At least one active Owner must remain.');
+    const stageAccess = level === 'Owner' ? stages.map((_,index) => index + 1) :
+      person.level === 'Owner' ? (role.stages?.length ? role.stages : stages.map((_,index) => index + 1)) : selectedStages;
+    requireRule(!active || stageAccess.length > 0,'Grant at least one stage or revoke account access.');
     role.level = level;
+    role.stages = stageAccess;
     role.summary = values.has('summary');
     role.active = active;
   },'Access level updated.'));
 }
 function renderRoles() {
   heading('Users & Roles');
-  view.append(node('p','Assign an access level or revoke account access. At least one active Owner must remain.','muted'));
+  view.append(node('p','Assign an access level, choose allowed stages, or revoke account access. At least one active Owner must remain.','muted'));
   view.append(table(['Account','Access level','Stages','Client statuses','Summary','Account status','Actions'],data.users.map(person => [
-    person.name,person.level,'All stages',person.level === 'Owner' ? 'In progress, Completed, Closed (stage 5)' :
+    person.name,person.level,person.level === 'Owner' ? 'All stages' : (person.stages || []).map(number => stages[number - 1]).filter(Boolean).join(', ') || 'None',person.level === 'Owner' ? 'In progress, Completed, Closed (stage 5)' :
       ['Owner','Editor'].includes(person.level) ? 'In progress, Completed' : 'In progress',
     person.summary || person.level !== 'Contributor' ? 'Visible' : 'Hidden',
     person.active ? 'Active' : 'Access revoked',button('Manage access',() => editRole(person))
