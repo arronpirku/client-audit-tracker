@@ -363,8 +363,12 @@ function actionForm(entry) {
     const nextStage = original ? null : nextUnrecordedStage(clientId);
     const available = stages.flatMap((label, index) => {
       const number = index + 1;
-      if (!allowed(user(),number) || stageTaken(clientId,number,original) || (!original && number !== nextStage)) return [];
-      return [new Option(label + stagePrerequisiteLabel(clientId,number,original),number)];
+      const occupied = stageTaken(clientId,number,original);
+      if (!allowed(user(),number) || (occupied && (!original || !canMoveAcrossStages())) || (!original && number !== nextStage)) return [];
+      const occupiedEntry = occupied && data.entries.find(item => item.id !== original?.id && item.client === clientId && item.stage === number);
+      if (occupiedEntry && locked(occupiedEntry)) return [];
+      const note = occupied ? ' · existing entry will be kept in history' : stagePrerequisiteLabel(clientId,number,original);
+      return [new Option(label + note,number)];
     });
     stage.replaceChildren(...(available.length ? available : [new Option(stageUnavailableMessage(clientId), '')]));
     if (available.some(option => option.value === selected)) stage.value = selected;
@@ -399,7 +403,11 @@ function moveStageForm(entry) {
   if (!canMoveAcrossStages() || locked(entry)) return;
   const options = stages.flatMap((label,index) => {
     const stage = index + 1;
-    return stage !== entry.stage && !stageTaken(entry.client,stage,entry) ? [[String(stage),label]] : [];
+    if (stage === entry.stage) return [];
+    const occupiedEntry = data.entries.find(item => item.id !== entry.id && item.client === entry.client && item.stage === stage);
+    if (occupiedEntry && locked(occupiedEntry)) return [];
+    const occupied = Boolean(occupiedEntry);
+    return [[String(stage),label + (occupied ? ' · existing entry will be kept in history' : '')]];
   });
   if (!options.length) return;
   const stage = select(options);
@@ -412,9 +420,11 @@ function moveStageForm(entry) {
     requireRule(current && !locked(current),'This action can no longer be moved.');
     const nextStage = Number(values.get('stage'));
     requireRule(Number.isInteger(nextStage) && nextStage >= 1 && nextStage <= stages.length,'Choose a valid stage.');
-    requireRule(!stageTaken(current.client,nextStage,current),'This client already has an action for ' + stages[nextStage - 1] + '.');
+    const replaced = data.entries.find(item => item.id !== current.id && item.client === current.client && item.stage === nextStage);
+    requireRule(!replaced || !locked(replaced),'Unlock the existing stage entry before replacing it.');
     if (nextStage === current.stage) return;
     const at = timestamp();
+    if (replaced) archiveStageEntry(current,replaced,nextStage,at);
     const before = {client:current.client,stage:current.stage,status:current.status,date:current.date,comment:current.comment};
     const after = {...before,stage:nextStage};
     current.edits.push({at,by:user().id,before,after});
@@ -422,6 +432,16 @@ function moveStageForm(entry) {
     current.approvals = current.status === 'Completed'
       ? [{by:user().id,at,stage:nextStage,comment:current.comment}] : [];
   },'Stage moved.'));
+}
+
+function archiveStageEntry(moving, replaced, targetStage, at) {
+  const archivedEntry = JSON.parse(JSON.stringify(replaced));
+  const client = clientFor(moving.client);
+  data.events.push({type:'Stage entry archived',client:moving.client,clientName:client?.name || moving.client,
+    entry:replaced.id,stage:targetStage,fromStage:moving.stage,status:moving.status,reason:'Replaced by a move from ' +
+      stages[moving.stage - 1] + ' to ' + stages[targetStage - 1] + '. The prior entry and its history are retained.',
+    archivedEntry,by:user().id,at});
+  data.entries = data.entries.filter(item => item.id !== replaced.id);
 }
 
 function saveAction(values,id) {
@@ -438,13 +458,16 @@ function saveAction(values,id) {
     requireRule(!id || stage === original.stage || canMoveAcrossStages(),'Only the Owner or Editor can move an action to another stage.');
     requireRule(statusOptions.includes(status) && (status !== 'Completed' || canSetCompleted()) &&
       (status !== 'Closed' || (!id && stage === 5 && canLock())), 'This account cannot set that status.');
-    requireRule(!stageTaken(client.id, stage, original),'This client already has an action for ' + stages[stage - 1] + '.');
+    const occupied = data.entries.find(entry => entry.id !== original?.id && entry.client === client.id && entry.stage === stage);
+    const replaced = id && stage !== original.stage ? occupied : null;
+    requireRule(!occupied || (Boolean(replaced) && canMoveAcrossStages() && !locked(occupied)),'This client already has an action for ' + stages[stage - 1] + '.');
     requireRule(id ? canMoveEntryStage(original,stage) : canEnterStage(client.id,stage), id
       ? 'The current stage must be completed and approved by the Owner or Editor before changing stages.'
       : 'The previous stage must be completed and approved by the Owner or Editor before proceeding.');
     const updates = {client:client.id,stage,status,date:values.get('date'),comment:values.get('comment').trim()};
     const at = timestamp();
     if (id) {
+      if (replaced) archiveStageEntry(original,replaced,stage,at);
       const before = Object.fromEntries(Object.keys(updates).map(name => [name, original[name]]));
       if (Object.keys(updates).every(name => before[name] === updates[name])) return;
       original.edits.push({at, by:user().id, before, after:updates});
@@ -627,6 +650,30 @@ function clientHistoryItems(clientId) {
     if (entry.lock && !data.events.some(event => event.type === 'Lock' && event.entry === entry.id && event.at === entry.lock.at))
       add({at:entry.lock.at,by:entry.lock.by,stage:entry.stage,status:entry.status,entry,kind:'lock',title:'Action locked · ' + stages[entry.stage - 1]});
   }
+  for (const event of data.events.filter(item => item.client === clientId && item.type === 'Stage entry archived' && item.archivedEntry)) {
+    const archived = event.archivedEntry;
+    const edits = archived.edits || [];
+    const initial = edits[0]?.before || archived;
+    add({at:archived.at,by:archived.author,stage:initial.stage ?? archived.stage,status:initial.status ?? archived.status,
+      comment:Object.hasOwn(initial,'comment') ? initial.comment : archived.comment,kind:'archive-record',
+      title:'Archived action recorded · ' + stages[(initial.stage ?? archived.stage) - 1]});
+    edits.forEach((edit,index) => {
+      const before = edit.before || {};
+      const after = edit.after ?? edits[index + 1]?.before ?? archived;
+      const stage = after.stage ?? archived.stage;
+      const changes = fields.filter(([key]) => before[key] !== after[key])
+        .map(([key,label]) => historyChange(key,label,before[key],after[key]));
+      add({at:edit.at,by:edit.by ?? archived.author,stage,status:after.status ?? archived.status,
+        comment:Object.hasOwn(after,'comment') ? after.comment : archived.comment,kind:'archive-edit',changes,
+        title:'Archived action updated · ' + stages[stage - 1]});
+    });
+    for (const approval of archived.approvals || []) {
+      const stage = approval.stage ?? archived.stage;
+      add({at:approval.at,by:approval.by,stage,status:'Completed',
+        comment:Object.hasOwn(approval,'comment') ? approval.comment : archived.comment,kind:'archive-approval',
+        title:'Archived completion approved · ' + stages[stage - 1]});
+    }
+  }
   for (const event of data.events.filter(item => item.client === clientId)) {
     const related = entries.find(entry => entry.id === event.entry);
     const stage = event.stage ?? related?.stage ?? (Math.max(0,...entries.map(entry => entry.stage)) || undefined);
@@ -642,6 +689,9 @@ function clientHistoryItems(clientId) {
       add({at:event.at,by:event.by,stage,status:related?.status,comment:event.reason,entry:related,kind:'unlock',title:'Action unlocked'});
     } else if (event.type === 'Delete process') {
       add({at:event.at,by:event.by,stage,status:'Deleted',comment:event.reason,kind:'delete',title:'Process entry deleted'});
+    } else if (event.type === 'Stage entry archived') {
+      add({at:event.at,by:event.by,stage,status:'Archived',comment:event.reason,kind:'archive',
+        title:'Previous ' + stages[(event.stage || 0) - 1] + ' entry archived'});
     }
   }
   const client = clientFor(clientId);
@@ -687,7 +737,8 @@ function logRows() {
   const clientIds = new Set(data.entries.map(entry => entry.client));
   for (const event of data.events) if (clientFor(event.client) && ['Close','Reopen','Lock','Unlock','Delete process'].includes(event.type)) clientIds.add(event.client);
   return [...clientIds].map(clientId => {
-    const records = clientHistoryItems(clientId).sort((a,b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
+    const records = clientHistoryItems(clientId).filter(record => !record.kind.startsWith('archive'))
+      .sort((a,b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
     return records[records.length - 1];
   }).filter(Boolean).filter(record => {
     const client = clientFor(record.clientId);
