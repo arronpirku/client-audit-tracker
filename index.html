@@ -362,11 +362,27 @@ function confirmClose(client, action) {
   ], action, 'Close client');
 }
 
-function actionForm(entry) {
+function actionForm(entry, selectedClient) {
   const editing = Boolean(entry);
   const canMoveStage = editing && canMoveAcrossStages() && allowed(user(),entry.stage);
-  const openClients = data.clients.filter(client => !client.closure);
-  const client = editing ? null : select(openClients.map(item => [item.id,item.id + ' · ' + item.name]));
+  const choices = data.clients.filter(client => !client.closure || canLock());
+  const client = editing ? null : select(choices.map(item => [item.id,item.id + ' · ' + item.name + (item.closure ? ' · Closed' : '')]),selectedClient);
+  if (!editing) {
+    client.onchange = () => actionForm(null,client.value);
+    const selected = clientFor(client.value);
+    if (canLock() && selected && (selected.closure || !nextUnrecordedStage(selected.id))) {
+      const current = currentClientEntry(selected);
+      if (current && (selected.closure || !current.lock)) {
+        const action = selected.closure ? 'Reopen and move' : 'Move stage';
+        openForm('Change client stage',[field('Client','client',client,true),
+          node('p','Current stage: ' + stages[current.stage - 1])],() => {
+          moveStageForm(current);
+          return false;
+        },action);
+        return;
+      }
+    }
+  }
   const stage = editing && !canMoveStage ? null : select([]);
   const status = select([]);
   const updateStatuses = current => {
@@ -393,7 +409,11 @@ function actionForm(entry) {
   };
   if (!editing) {
     updateStages('', '', client.value);
-    client.onchange = () => updateStages(stage.value, status.value, client.value);
+    client.onchange = () => {
+      const selected = clientFor(client.value);
+      if (canLock() && (selected?.closure || !nextUnrecordedStage(client.value))) actionForm(null,client.value);
+      else updateStages(stage.value,status.value,client.value);
+    };
     stage.onchange = () => updateStatuses(status.value);
   } else if (canMoveStage) {
     updateStages(String(entry.stage), entry.status, entry.client, entry);
@@ -401,7 +421,7 @@ function actionForm(entry) {
   } else updateStatuses(entry.status);
   const fields = editing
     ? [node('p', 'Editing ' + (clientFor(entry.client)?.name || entry.client) + ' · ' + stages[entry.stage - 1] +
-      (canMoveStage ? '. Owner and Editor can move this action to any unused stage without approval.' : '. Client and stage stay fixed.'), 'muted')]
+      (canMoveStage ? '. Choose a stage to move this action.' : '. Client and stage stay fixed.'), 'muted')]
     : [field('Client','client',client,true), field('Stage','stage',stage,true)];
   if (canMoveStage) fields.push(field('Stage','stage',stage,true));
   fields.push(field('Status','status',status,true),
@@ -416,40 +436,70 @@ function actionForm(entry) {
   });
 }
 
+function currentClientEntry(client) {
+  if (client.closure) return data.entries.find(entry => entry.client === client.id && entry.id === client.closure.entry);
+  const records = clientHistoryItems(client.id).filter(record => record.entry);
+  return records.sort((a,b) => Date.parse(b.at) - Date.parse(a.at) || b.order - a.order)[0]?.entry;
+}
+
 function moveStageForm(entry) {
-  if (!canMoveAcrossStages() || !allowed(user(),entry.stage) || locked(entry)) return;
+  const client = clientFor(entry.client);
+  const closure = client?.closure;
+  if (!client || !canMoveAcrossStages() || !allowed(user(),entry.stage) || (entry.lock && !closure)) return;
+  if (closure && (!canLock() || closure.entry !== entry.id)) return;
   const options = stages.flatMap((label,index) => {
     const stage = index + 1;
     if (stage === entry.stage || !allowed(user(),stage)) return [];
     const occupiedEntry = data.entries.find(item => item.id !== entry.id && item.client === entry.client && item.stage === stage);
-    if (occupiedEntry && locked(occupiedEntry)) return [];
-    const occupied = Boolean(occupiedEntry);
-    return [[String(stage),label + (occupied ? ' · existing entry will be kept in history' : '')]];
+    if (occupiedEntry?.lock && !closure) return [];
+    const note = occupiedEntry?.lock ? ' · locked entry will be archived' : ' · existing entry will be kept in history';
+    return [[String(stage),label + (occupiedEntry ? note : '')]];
   });
-  if (!options.length) return;
+  if (!options.length) {
+    openForm('Move stage',[node('p','No destination is available. Check stage access and individual row locks.')],() => {},'Close');
+    return;
+  }
   const stage = select(options);
-  openForm('Move action stage',[
-    node('p','Only Owner and Editor can move an action across stages. This move does not require approval.','muted'),
+  const action = closure ? 'Reopen and move' : 'Move stage';
+  const fields = [
+    node('p',client.name + ' · ' + stages[entry.stage - 1]),
     field('New stage','stage',stage,true)
-  ],values => change(() => {
+  ];
+  if (closure) {
+    fields.push(node('p',entry.lock ? 'The client will reopen and this action will be unlocked and set to In progress.'
+      : 'The client will reopen with status In progress.'),field('Reason for reopening','reason',notes(),true));
+  }
+  openForm(action,fields,values => change(() => {
     requireRule(canMoveAcrossStages(),'Only the Owner or Editor can move an action between stages.');
     const current = data.entries.find(item => item.id === entry.id);
-    requireRule(current && !locked(current),'This action can no longer be moved.');
+    requireRule(current && (!current.lock || (closure && entry.lock)) && current.stage === entry.stage && allowed(user(),current.stage),'This action can no longer be moved.');
+    const liveClient = clientFor(current.client);
+    requireRule(liveClient && liveClient.closure?.at === closure?.at,'The client changed. Open the stage menu again.');
+    if (closure) requireRule(canLock() && liveClient.closure.entry === current.id,'Only the active Owner can reopen this client.');
     const nextStage = Number(values.get('stage'));
     requireRule(Number.isInteger(nextStage) && nextStage >= 1 && nextStage <= stages.length,'Choose a valid stage.');
     requireRule(allowed(user(),nextStage),'Account lacks access to the selected stage.');
     const replaced = data.entries.find(item => item.id !== current.id && item.client === current.client && item.stage === nextStage);
-    requireRule(!replaced || !locked(replaced),'Unlock the existing stage entry before replacing it.');
+    requireRule(closure || !replaced?.lock,'Unlock the existing stage entry before replacing it.');
     if (nextStage === current.stage) return;
     const at = timestamp();
+    if (closure) {
+      const reason = values.get('reason').trim();
+      requireRule(reason.length >= 5,'Enter a reason of at least five characters.');
+      if (current.lock) {
+        data.events.push({type:'Unlock',client:liveClient.id,clientName:liveClient.name,entry:current.id,stage:current.stage,by:user().id,at,reason});
+        delete current.lock;
+      }
+      reopenClient(liveClient,current,reason,at,nextStage);
+    }
     if (replaced) archiveStageEntry(current,replaced,nextStage,at);
     const before = {client:current.client,stage:current.stage,status:current.status,date:current.date,comment:current.comment};
-    const after = {...before,stage:nextStage};
-    current.edits.push({at,by:user().id,before,after});
-    current.stage = nextStage;
+    const after = {...before,stage:nextStage,status:closure || current.status === 'Closed' ? 'In progress' : current.status};
+    (current.edits ||= []).push({at,by:user().id,before,after});
+    Object.assign(current,after);
     current.approvals = current.status === 'Completed'
       ? [{by:user().id,at,stage:nextStage,comment:current.comment}] : [];
-  },'Stage moved.'));
+  },closure ? 'Client reopened and stage moved.' : 'Stage moved.'),action);
 }
 
 function archiveStageEntry(moving, replaced, targetStage, at) {
@@ -543,6 +593,12 @@ function markCompleted(id) {
   },'Marked Completed. Waiting for the other role to approve.');
 }
 
+function reopenClient(client,entry,reason,at,nextStage) {
+  data.events.push({type:'Reopen',client:client.id,clientName:client.name,by:user().id,at,reason,
+    entry:client.closure.entry,closedAt:client.closure.at,closedBy:client.closure.by,stage:entry?.stage,nextStage});
+  delete client.closure;
+}
+
 function adminAction(type, id) {
   const reopening = type === 'Reopen';
   openForm(type + (reopening ? ' client' : ' row'),[field('Reason','reason',notes(),true)],values => change(() => {
@@ -554,11 +610,8 @@ function adminAction(type, id) {
     const event = {type,client:client?.id,clientName:client?.name,reason,by:user().id,at:timestamp()};
     if (reopening) {
       requireRule(client?.closure,'The client is already open.');
-      event.closedAt = client.closure.at;
-      event.closedBy = client.closure.by;
-      event.entry = client.closure.entry;
-      event.stage = data.entries.find(item => item.id === client.closure.entry)?.stage;
-      delete client.closure;
+      reopenClient(client,data.entries.find(item => item.id === client.closure.entry),reason,event.at);
+      return;
     } else {
       requireRule(entry?.lock,'The row is already unlocked.');
       event.entry = id;
@@ -699,7 +752,8 @@ function clientHistoryItems(clientId) {
     if (event.type === 'Reopen') {
       if (event.closedAt && !data.events.some(item => item.client === clientId && item.type === 'Close' && item.at === event.closedAt))
         add({at:event.closedAt,by:event.closedBy || 'unknown',stage,status:'Closed',kind:'close',title:'Client closed'});
-      add({at:event.at,by:event.by,stage,status:'Open',comment:event.reason,kind:'reopen',title:'Client reopened'});
+      add({at:event.at,by:event.by,stage:event.nextStage ?? stage,status:event.nextStage ? 'In progress' : 'Open',
+        comment:event.reason,entry:related,kind:'reopen',title:event.nextStage ? 'Client reopened and stage moved' : 'Client reopened'});
     } else if (event.type === 'Close') {
       add({at:event.at,by:event.by,stage,status:'Closed',entry:related,kind:'close',title:'Client closed'});
     } else if (event.type === 'Lock') {
@@ -790,7 +844,7 @@ function exportCsv() {
 }
 function renderLog() {
   const buttons = [button('Export CSV',exportCsv)];
-  if (canWrite() && data.clients.some(client => !client.closure)) buttons.push(button('Add action',() => actionForm(),true));
+  if (canWrite() && data.clients.some(client => !client.closure || canLock())) buttons.push(button('Add action',() => actionForm(),true));
   heading('Process Log',buttons);
   const filters = node('div',undefined,'filters panel process-filters');
   const search = input('search', filter.client);
@@ -839,7 +893,11 @@ function logActionMenu(record, label) {
   if (entry) actions.push(['View details',() => showEntryDetails(entry)]);
   if (canSeeProcessHistory()) actions.push(['History',() => history(record.clientId)]);
   if (entry && canEdit(entry)) actions.push(['Edit',() => actionForm(entry)]);
-  if (entry && canMoveAcrossStages() && allowed(user(),entry.stage) && !canEdit(entry) && !locked(entry) && stages.length > 1) {
+  const client = clientFor(record.clientId);
+  const closedEntry = client?.closure && canLock() && currentClientEntry(client);
+  if (closedEntry) {
+    actions.push(['Reopen and move',() => moveStageForm(closedEntry)]);
+  } else if (entry && canMoveAcrossStages() && allowed(user(),entry.stage) && !locked(entry)) {
     actions.push(['Move stage',() => moveStageForm(entry)]);
   }
   if (entry && canMarkCompleted(entry)) actions.push(['Mark Completed',() => markCompleted(entry.id)]);
@@ -908,10 +966,11 @@ function renderLogTable() {
 function renderClients() {
   heading('Clients',canWrite() ? [button('Add client',addClient,true)] : []);
   const rows = data.clients.map(client => {
-    const entries = data.entries.filter(entry => entry.client === client.id);
-    const latestStage = Math.max(0,...entries.map(entry => entry.stage));
+    const current = currentClientEntry(client);
+    const latestStage = current?.stage;
     const actions = node('div',undefined,'actions');
     if (client.closure && owner()) actions.append(button('Reopen',() => adminAction('Reopen',client.id)));
+    if (client.closure && canLock() && current) actions.append(button('Reopen and move',() => moveStageForm(current)));
     if (!client.closure && latestStage === 5 && canLock()) actions.append(button('Close client',() => closeRecordedClient(client)));
     if (owner()) actions.append(button('Delete client',() => deleteClient(client.id)));
     return [client.id,client.name,client.owner,latestStage ? badge(stages[latestStage - 1],'stage-' + latestStage) : 'Awaiting first action',
