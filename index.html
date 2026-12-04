@@ -130,7 +130,7 @@ const canEnterStage = (clientId, stage) => stage === 1 || (() => {
   const previous = data.entries.find(entry => entry.client === clientId && entry.stage === stage - 1);
   return previous?.status === 'Completed' && approvalsComplete(previous);
 })();
-const canMoveEntryStage = (entry, stage) => entry.stage === stage ||
+const canMoveEntryStage = (entry, stage) => entry.stage === stage || owner() ||
   (entry.status === 'Completed' && approvalsComplete(entry) && canEnterStage(entry.client,stage));
 const nextUnrecordedStage = clientId => stages.findIndex((_,index) =>
   !data.entries.some(entry => entry.client === clientId && entry.stage === index + 1)
@@ -378,7 +378,7 @@ function actionForm(entry) {
   } else updateStatuses(entry.status);
   const fields = editing
     ? [node('p', 'Editing ' + (clientFor(entry.client)?.name || entry.client) + ' · ' + stages[entry.stage - 1] +
-      (canMoveStage ? '. The Owner can move this action to another unused stage after approval.' : '. Client and stage stay fixed.'), 'muted')]
+      (canMoveStage ? '. The Owner can move this action freely to any unused stage.' : '. Client and stage stay fixed.'), 'muted')]
     : [field('Client','client',client,true), field('Stage','stage',stage,true)];
   if (canMoveStage) fields.push(field('Stage','stage',stage,true));
   fields.push(field('Status','status',status,true),
