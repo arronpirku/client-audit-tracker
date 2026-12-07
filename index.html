@@ -227,6 +227,7 @@ const summary = (person = user()) => ['Owner','Editor'].includes(person.level) |
 const canMoveAcrossStages = () => user()?.active && ['Owner','Editor'].includes(user().level);
 const accessLevels = ['Owner','Editor','Approver','Contributor','Viewer'];
 const canWrite = (person = user()) => Boolean(person?.active && person.level !== 'Viewer');
+const canAddClient = (person = user()) => canWrite(person) && (person.level === 'Owner' || person.addClients !== false);
 const hasStageAccess = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length &&
   (person.level === 'Owner' || (Array.isArray(person.stages) && person.stages.includes(stage)));
 const allowed = (person, stage) => canWrite(person) && hasStageAccess(person,stage);
@@ -568,13 +569,14 @@ function renderDeadlineReminders() {
 }
 
 function addClient() {
+  if (!activeYear || !canAddClient()) return;
   openForm('Add client', [
     field('Client name','name',input('text'),true),
     field('Client owner','owner',input('text',user().name)),
     field('Notes','notes',notes()),
     ...scheduleFields()
   ], values => change(() => {
-    requireRule(canWrite(),'This account is inactive.');
+    requireRule(canAddClient(),'This account does not have permission to add clients.');
     const name = values.get('name').trim();
     requireRule(name,'Enter a client name.');
     const id = nextClientId(book);
@@ -1201,7 +1203,8 @@ function renderLogTable() {
   });
   const panel = table(['Client','Latest stage','Status','Latest activity','Comments','Actions'],rows,
     !activeYear ? 'An Owner can start a work year.' :
-      data.clients.length ? 'No actions match these filters.' : 'Add a client in Clients to start recording actions.',
+      data.clients.length ? 'No actions match these filters.' :
+        canAddClient() ? 'Add a client in Clients to start recording actions.' : 'No clients have been added for this work year.',
     index => {
       const record = records[index];
       if (record.entry) showEntryDetails(record.entry);
@@ -1211,7 +1214,7 @@ function renderLogTable() {
   view.lastElementChild.replaceChildren(panel);
 }
 function renderClients() {
-  heading('Clients',activeYear && canWrite() ? [button('Add client',addClient,true)] : []);
+  heading('Clients',activeYear && canAddClient() ? [button('Add client',addClient,true)] : []);
   const rows = data.clients.map(client => {
     const current = currentClientEntry(client);
     const latestStage = current?.stage;
@@ -1395,6 +1398,7 @@ function stageAccessField(person) {
 function editRole(person) {
   if (!owner()) return;
   const accessLevel = select(accessLevels.map(level => [level,level]),person.level);
+  const addClients = input('checkbox',person.addClients !== false);
   const stageAccessFieldset = stageAccessField(person);
   const statusFieldset = node('fieldset',undefined,'access-options');
   statusFieldset.append(node('legend','Client status access'));
@@ -1408,6 +1412,9 @@ function editRole(person) {
 
   const updateAccess = () => {
     const isViewer = accessLevel.value === 'Viewer';
+    const isOwner = accessLevel.value === 'Owner';
+    addClients.disabled = isViewer || isOwner;
+    addClients.checked = !isViewer && (isOwner || person.addClients !== false);
     for (const group of [stageAccessFieldset,statusFieldset]) {
       group.disabled = isViewer;
       group.hidden = isViewer;
@@ -1421,9 +1428,10 @@ function editRole(person) {
     field('Access level','level',accessLevel),
     stageAccessFieldset,
     statusFieldset,
+    field('Can add clients','addClients',addClients),
     field('Sees Summary','summary',input('checkbox',person.summary)),
     field('Account access active','active',input('checkbox',person.active))
-  ],values => change(() => {
+  ],values => changeBook(() => {
     requireRule(owner(),'Only the owner can change roles.');
     const role = data.users.find(item => item.id === person.id);
     const level = values.get('level');
@@ -1446,19 +1454,21 @@ function editRole(person) {
       if (grants.length === defaults.length && grants.every(status => defaults.includes(status))) delete role.statusAccess;
       else role.statusAccess = grants;
     }
+    if (level !== 'Viewer' && level !== 'Owner') role.addClients = values.has('addClients');
     role.summary = values.has('summary');
     role.active = active;
   },'Access level updated.'));
 }
 function renderRoles() {
   heading('Users & Roles');
-  view.append(node('p','Manage account roles, stages and status permissions. At least one active Owner must remain.','muted'));
-  view.append(table(['Account','Access level','Stages','Client statuses','Summary','Account status','Actions'],data.users.map(person => [
+  view.append(node('p','Manage roles, stages, client statuses, and who can add clients. At least one active Owner must remain.','muted'));
+  view.append(table(['Account','Access level','Stages','Client statuses','Add clients','Summary','Account status','Actions'],data.users.map(person => [
     person.name,person.level,
     person.level === 'Viewer' ? 'Read only' : person.level === 'Owner' ? 'All stages' :
       (person.stages || []).map(number => stages[number - 1]).filter(Boolean).join(', ') || 'None',
     person.level === 'Viewer' ? 'Read only' :
       [...statusAccess(person),...(person.level === 'Owner' ? ['Closed (stage 5)'] : [])].join(', ') || 'None',
+    canAddClient(person) ? 'Allowed' : 'Restricted',
     summary(person) ? 'Visible' : 'Hidden',
     person.active ? 'Active' : 'Access revoked',button('Manage access',() => editRole(person))
   ]),'No accounts.'));
