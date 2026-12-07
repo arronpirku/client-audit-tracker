@@ -50,6 +50,9 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .summary-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));margin:0}
 .summary-metrics .card{display:flex;flex-direction:column;justify-content:space-between}
 .summary-metrics strong,.summary-table :is(th,td){font-variant-numeric:tabular-nums}
+.summary-help{margin-top:12px}
+.summary-help summary{cursor:pointer;font-weight:600;width:fit-content}
+.summary-help p{margin:8px 0 0;max-width:75ch}
 .summary-table :is(th,td){vertical-align:middle}
 .summary-table :is(th,td):not(:first-child){text-align:right}
 .summary-progress table{min-width:1020px}
@@ -1086,6 +1089,12 @@ function renderSummary() {
     card.append(node('strong',count));
     cards.append(card);
   }
+  const violationsHelp = node('details',undefined,'summary-help');
+  violationsHelp.append(
+    node('summary','What counts as a violation?'),
+    node('p','A violation is a saved action that fails the tracker’s access check. The check flags actions recorded while a client was closed, actions set to Closed outside stage 5, and actions whose author is unknown, inactive, or lacks access to that stage.','muted'),
+    node('p','The tracker uses current account and stage permissions, so changing access can flag older actions. Compliance rate is the percentage of saved actions that pass this check.','muted')
+  );
 
   const stageTable = table(['Stage','Actions','Clients currently at this stage','Violations'],
     stageTotals.map(({actions,clients,violations},index) => [
@@ -1131,6 +1140,7 @@ function renderSummary() {
       section.append(node('p','Scroll to see all stages and closure details.','summary-scroll-note muted'));
     }
     section.append(content);
+    if (content === cards) section.append(violationsHelp);
     view.append(section);
   }
 }
