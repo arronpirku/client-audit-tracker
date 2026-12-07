@@ -15,12 +15,13 @@
 
 ## Workflow and approval rules
 
-- Every active role can work at all five stages. A client may have only one process entry per stage.
+- A client may have only one process entry per stage. Active accounts with write access can work in their granted stages.
 - New stages must be entered in order. The prior stage must be marked Completed and approved once by either Owner or Editor before the next stage can be added.
-- Any active role may set In progress. Only Owner or Editor may set Completed; a single approval from either role is enough. Only Owner may set Closed.
+- Any active role with write access may set In progress. Only Owner or Editor may set Completed; a single approval from either role is enough. Only Owner may set Closed.
 - Only Owner and Editor may move an existing action to any stage without approval, including a stage that already has an entry. The prior entry at that stage is archived with its full history, so each client still has only one active entry per stage. Other active roles can only add the next stage after its predecessor is Completed and approved by either Owner or Editor. A client stays fixed during edits.
-- The Users & Roles admin view is Owner-only. The Owner can assign Owner, Editor, Approver, or Contributor access and revoke or restore account access; changes must leave at least one active Owner.
-- The Owner can grant or restrict each non-Owner account's access to the five stages in Users & Roles. Active accounts must retain at least one allowed stage; inactive accounts have no effective stage access. Owner accounts always have access to every stage. Enforce stage access when adding, editing, moving, completing, approving, and reporting on process entries. Migrate older browser records with the existing role defaults (Editor all stages, Approver stages 1–3, Contributor stages 1–2).
+- The Users & Roles admin view is Owner-only. The Owner can assign Owner, Editor, Approver, Contributor, or Viewer access and revoke or restore account access; changes must leave at least one active Owner.
+- Viewer can browse Clients and Process Log, including action details, and can see Summary when granted. Demo Viewer has Summary access by default. Hide CSV export and mutation controls, and reject Viewer saves in the shared change handler after reloading the current account data.
+- The Owner can grant or restrict stage access for Editor, Approver, and Contributor in Users & Roles. Active accounts with write access must retain at least one allowed stage; inactive accounts have no effective stage access. Owner accounts always have access to every stage. Enforce stage access when adding, editing, moving, completing, approving, and reporting on process entries. Migrate older browser records with the existing role defaults (Editor all stages, Approver stages 1–3, Contributor stages 1–2).
 - Admin Actions are Owner-only. The Owner can permanently delete an Admin Actions row after entering a reason; validate the Owner role again in the deletion handler.
 
 ## Process Log and history

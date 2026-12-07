@@ -96,12 +96,17 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 const stages = ['Data Introduction', 'Upload Documents', 'On Approval', 'Audit Report', 'Audit Report Finalize'];
 const statusOptions = ['In progress', 'Completed', 'Closed'];
 const key = 'client-audit-tracker-v1';
+const createDemoViewer = () => ({id:'viewer', name:'Demo Viewer', level:'Viewer', stages:[], active:true, summary:true});
 const store = {
   read() {
     const data = localStorage.getItem(key);
     if (data) {
       const state = JSON.parse(data);
       let accessUpdated = false;
+      if (!state.users.some(person => person.id === 'viewer')) {
+        state.users.push(createDemoViewer());
+        accessUpdated = true;
+      }
       const defaultStages = {Owner:[1,2,3,4,5],Editor:[1,2,3,4,5],Approver:[1,2,3],Contributor:[1,2]};
       for (const person of state.users || []) {
         if (!Array.isArray(person.stages)) {
@@ -115,11 +120,12 @@ const store = {
           }
         }
       }
-      const demoApprover = state.users?.find(person => person.id === 'approver');
-      if (demoApprover && (demoApprover.level !== 'Approver' || demoApprover.name !== 'Demo Approver')) {
+      const demoApprover = state.users.find(person => person.id === 'approver');
+      // Restore the role only for the legacy account that used the old name.
+      if (demoApprover && demoApprover.level === 'Contributor' && demoApprover.name === 'Contributor') {
         demoApprover.level = 'Approver';
         demoApprover.name = 'Demo Approver';
-        localStorage.setItem(key,JSON.stringify(state));
+        accessUpdated = true;
       }
       if (accessUpdated) localStorage.setItem(key,JSON.stringify(state));
       return state;
@@ -130,7 +136,8 @@ const store = {
         {id:'owner', name:'Owner', level:'Owner', stages:[1,2,3,4,5], active:true, summary:true},
         {id:'reviewer', name:'Demo Editor', level:'Editor', stages:[1,2,3,4,5], active:true, summary:true},
         {id:'approver', name:'Demo Approver', level:'Approver', stages:[1,2,3], active:true, summary:false},
-        {id:'contributor', name:'Demo Contributor', level:'Contributor', stages:[1,2], active:true, summary:false}
+        {id:'contributor', name:'Demo Contributor', level:'Contributor', stages:[1,2], active:true, summary:false},
+        createDemoViewer()
       ]
     };
   },
@@ -143,14 +150,15 @@ let submitAction, returnToHistoryClient = null;
 const user = () => data.users.find(person => person.id === account.value);
 const owner = () => user().level === 'Owner';
 const canSeeProcessHistory = () => user()?.active && ['Owner','Editor'].includes(user().level);
-const summary = () => owner() || user().level === 'Editor' || user().summary;
+const summary = (person = user()) => ['Owner','Editor'].includes(person.level) || person.summary;
 const canMoveAcrossStages = () => user()?.active && ['Owner','Editor'].includes(user().level);
-const accessLevels = ['Owner','Editor','Approver','Contributor'];
-const allowed = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length &&
+const accessLevels = ['Owner','Editor','Approver','Contributor','Viewer'];
+const canWrite = (person = user()) => Boolean(person?.active && person.level !== 'Viewer');
+const hasStageAccess = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length &&
   (person.level === 'Owner' || (Array.isArray(person.stages) && person.stages.includes(stage)));
+const allowed = (person, stage) => canWrite(person) && hasStageAccess(person,stage);
 const canSetCompleted = () => user()?.active && ['Owner','Editor'].includes(user().level);
 const canLock = () => owner() && allowed(user(), 5);
-const canWrite = () => user().active;
 const clientFor = id => data.clients.find(client => client.id === id);
 const author = id => data.users.find(person => person.id === id)?.name || 'Unknown';
 const locked = entry => Boolean(entry.lock || clientFor(entry.client)?.closure);
@@ -286,6 +294,7 @@ function change(update, message) {
   // Reload before changing state so sequential edits from other tabs are preserved.
   data = store.read();
   try {
+    requireRule(canWrite(),user()?.level === 'Viewer' ? 'Viewers have read-only access.' : 'This account is inactive.');
     update();
     store.write(data);
   } catch (error) {
@@ -357,7 +366,7 @@ function access(entry) {
   if (entry.status === 'Closed' && entry.stage !== 5) return 'INVALID STATUS';
   if (!person) return 'UNKNOWN USER';
   if (!person.active) return 'INACTIVE USER';
-  return allowed(person, entry.stage) ? 'OK' : 'UNAUTHORIZED';
+  return hasStageAccess(person, entry.stage) ? 'OK' : 'UNAUTHORIZED';
 }
 function addClient() {
   openForm('Add client', [
@@ -846,6 +855,7 @@ function logRows() {
   }).sort((a,b) => Date.parse(b.at) - Date.parse(a.at));
 }
 function exportCsv() {
+  if (user().level === 'Viewer') return;
   const rows = [
     ['Client ID','Client Name','Latest stage','Latest status','Latest activity date','Changed by','Recorded at','Latest comment','Access check'],
     ...logRows().map(record => [
@@ -866,7 +876,7 @@ function exportCsv() {
   setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 function renderLog() {
-  const buttons = [button('Export CSV',exportCsv)];
+  const buttons = user().level === 'Viewer' ? [] : [button('Export CSV',exportCsv)];
   if (canWrite() && data.clients.some(client => !client.closure || canLock())) buttons.push(button('Add action',() => actionForm(),true));
   heading('Process Log',buttons);
   const filters = node('div',undefined,'filters panel process-filters');
@@ -1136,9 +1146,18 @@ function stageAccessField(person) {
 }
 function editRole(person) {
   if (!owner()) return;
+  const accessLevel = select(accessLevels.map(level => [level,level]),person.level);
+  const stageAccessFieldset = stageAccessField(person);
+  const updateStageAccess = () => {
+    const isViewer = accessLevel.value === 'Viewer';
+    stageAccessFieldset.disabled = isViewer;
+    stageAccessFieldset.hidden = isViewer;
+  };
+  accessLevel.onchange = updateStageAccess;
+  updateStageAccess();
   openForm('Edit ' + person.name,[
-    field('Access level','level',select(accessLevels.map(level => [level,level]),person.level)),
-    stageAccessField(person),
+    field('Access level','level',accessLevel),
+    stageAccessFieldset,
     field('Sees Summary','summary',input('checkbox',person.summary)),
     field('Account access active','active',input('checkbox',person.active))
   ],values => change(() => {
@@ -1150,9 +1169,11 @@ function editRole(person) {
     requireRule(role && accessLevels.includes(level),'Choose a valid access level.');
     requireRule(data.users.some(item => item.id !== role.id && item.level === 'Owner' && item.active) ||
       (level === 'Owner' && active),'At least one active Owner must remain.');
-    const stageAccess = level === 'Owner' ? stages.map((_,index) => index + 1) :
-      person.level === 'Owner' ? (role.stages?.length ? role.stages : stages.map((_,index) => index + 1)) : selectedStages;
-    requireRule(!active || stageAccess.length > 0,'Grant at least one stage or revoke account access.');
+    let stageAccess = selectedStages;
+    if (level === 'Owner') stageAccess = stages.map((_,index) => index + 1);
+    // Keep existing stage grants so they can be restored if a Viewer becomes a writer again.
+    else if (level === 'Viewer' || person.level === 'Owner') stageAccess = role.stages;
+    requireRule(!active || level === 'Viewer' || stageAccess.length > 0,'Grant at least one stage or revoke account access.');
     role.level = level;
     role.stages = stageAccess;
     role.summary = values.has('summary');
@@ -1163,9 +1184,12 @@ function renderRoles() {
   heading('Users & Roles');
   view.append(node('p','Assign an access level, choose allowed stages, or revoke account access. At least one active Owner must remain.','muted'));
   view.append(table(['Account','Access level','Stages','Client statuses','Summary','Account status','Actions'],data.users.map(person => [
-    person.name,person.level,person.level === 'Owner' ? 'All stages' : (person.stages || []).map(number => stages[number - 1]).filter(Boolean).join(', ') || 'None',person.level === 'Owner' ? 'In progress, Completed, Closed (stage 5)' :
-      ['Owner','Editor'].includes(person.level) ? 'In progress, Completed' : 'In progress',
-    person.summary || person.level !== 'Contributor' ? 'Visible' : 'Hidden',
+    person.name,person.level,
+    person.level === 'Viewer' ? 'Read only' : person.level === 'Owner' ? 'All stages' :
+      (person.stages || []).map(number => stages[number - 1]).filter(Boolean).join(', ') || 'None',
+    person.level === 'Viewer' ? 'Read only' : person.level === 'Owner' ? 'In progress, Completed, Closed (stage 5)' :
+      person.level === 'Editor' ? 'In progress, Completed' : 'In progress',
+    summary(person) ? 'Visible' : 'Hidden',
     person.active ? 'Active' : 'Access revoked',button('Manage access',() => editRole(person))
   ]),'No accounts.'));
 }
