@@ -53,6 +53,12 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .summary-help{margin-top:12px}
 .summary-help summary{cursor:pointer;font-weight:600;width:fit-content}
 .summary-help p{margin:8px 0 0;max-width:75ch}
+.header-controls{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.deadline-alert{margin:14px 0;padding:12px 15px;border:1px solid var(--gold);border-radius:9px;background:#fff8e9}
+.deadline-alert:empty{display:none}
+.deadline-alert ul{margin:6px 0 0;padding-left:22px}
+.schedule-table{margin-top:12px}
+.schedule-table :is(th,td){padding:8px}
 .summary-table :is(th,td){vertical-align:middle}
 .summary-table :is(th,td):not(:first-child){text-align:right}
 .summary-progress table{min-width:1020px}
@@ -73,10 +79,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 </style>
 </head>
 <body>
-<header><div class="brand"><img src="gcp-logo.svg" alt="Global Capital Partners" width="300" height="56"><strong>Client Audit Tracker</strong></div><label>Demo account <select id="account"></select></label></header>
+<header><div class="brand"><img src="gcp-logo.svg" alt="Global Capital Partners" width="300" height="56"><strong>Client Audit Tracker</strong></div><div class="header-controls"><label>Demo account <select id="account"></select></label><label>Work year <select id="work-year"></select></label><button type="button" id="start-year" hidden>Start year</button></div></header>
 <main>
 <nav aria-label="Tracker views" id="nav"></nav>
 <div id="feedback" role="status"></div>
+<section id="deadline-reminders" class="deadline-alert" aria-live="polite"></section>
 <section id="view"></section>
 <footer class="muted">Local prototype · Demo accounts and data are stored in this browser.</footer>
 </main>
@@ -101,6 +108,24 @@ const statusOptions = ['In progress', 'Completed', 'Closed'];
 const grantableStatuses = ['In progress', 'Completed'];
 const key = 'client-audit-tracker-v1';
 const createDemoViewer = () => ({id:'viewer', name:'Demo Viewer', level:'Viewer', stages:[], active:true, summary:true});
+const calendarYear = () => new Date().getFullYear();
+const emptyCycle = () => ({clients:[],entries:[],events:[]});
+
+function migrateCycles(state) {
+  if (state.cycles) return false;
+  const {clients,entries,events} = state;
+  const years = [
+    ...clients.map(client => client.createdAt),
+    ...entries.map(entry => entry.at),
+    ...events.map(event => event.at)
+  ].map(at => Number(at?.slice(0,4))).filter(year => Number.isInteger(year) && year >= 1900);
+  const year = years.length ? Math.min(...years) : calendarYear();
+  state.cycles = {[year]:{clients,entries,events}};
+  delete state.clients;
+  delete state.entries;
+  delete state.events;
+  return true;
+}
 
 function removeUntouchedDemoClients(state) {
   const originalEntries = new Map();
@@ -138,7 +163,10 @@ const store = {
     const data = localStorage.getItem(key);
     if (data) {
       const state = JSON.parse(data);
-      let storageUpdated = removeUntouchedDemoClients(state);
+      let storageUpdated = migrateCycles(state);
+      for (const cycle of Object.values(state.cycles)) {
+        if (removeUntouchedDemoClients(cycle)) storageUpdated = true;
+      }
       if (!state.users.some(person => person.id === 'viewer')) {
         state.users.push(createDemoViewer());
         storageUpdated = true;
@@ -167,7 +195,7 @@ const store = {
       return state;
     }
     return {
-      clients: [], entries: [], events: [], nextClient: 1,
+      cycles:{[calendarYear()]:emptyCycle()}, nextClient: 1,
       users: [
         {id:'owner', name:'Owner', level:'Owner', stages:[1,2,3,4,5], active:true, summary:true},
         {id:'reviewer', name:'Demo Editor', level:'Editor', stages:[1,2,3,4,5], active:true, summary:true},
@@ -181,7 +209,16 @@ const store = {
 };
 const $ = id => document.getElementById(id);
 const account = $('account'), view = $('view'), dialog = $('dialog'), form = $('form');
-let data = store.read(), tab = 'Process Log', filter = {client:'', stage:'', status:'', author:''};
+const workYear = $('work-year');
+const yearsOf = book => Object.keys(book.cycles).sort((a,b) => Number(b) - Number(a));
+let book = store.read();
+const savedYear = sessionStorage.getItem('client-audit-work-year');
+let activeYear = book.cycles[savedYear] ? savedYear : yearsOf(book)[0];
+let data = readCycle(), tab = 'Process Log', filter = {client:'', stage:'', status:'', author:''};
+function readCycle() {
+  const cycle = book.cycles[activeYear] || emptyCycle();
+  return {...cycle,users:book.users};
+}
 let submitAction, returnToHistoryClient = null;
 const user = () => data.users.find(person => person.id === account.value);
 const owner = () => user().level === 'Owner';
@@ -254,6 +291,37 @@ const today = () => {
   return new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0,10);
 };
 
+function selectYear(year) {
+  activeYear = String(year);
+  sessionStorage.setItem('client-audit-work-year',activeYear);
+  data = readCycle();
+  filter = {client:'',stage:'',status:'',author:''};
+}
+
+function startYear() {
+  if (!owner() || !canWrite()) return;
+  const next = Math.max(calendarYear(), Number(yearsOf(book)[0]) + 1);
+  const inputYear = input('number',next);
+  inputYear.min = '1900';
+  inputYear.max = '9999';
+  openForm('Start a work year',[
+    field('Work year','year',inputYear,true),
+    node('p','The new year starts with the client roster from the most recent earlier cycle. Set new dates and record progress independently.')
+  ],values => {
+    const year = Number(values.get('year'));
+    change(() => {
+      requireRule(owner(),'Only the Owner can start a work year.');
+      requireRule(Number.isInteger(year) && year >= 1900 && year <= 9999,'Enter a four-digit work year.');
+      requireRule(!book.cycles[year],'This work year already exists. Select it from the dropdown.');
+      const prior = yearsOf(book).find(existing => Number(existing) < year);
+      const roster = prior ? book.cycles[prior].clients : [];
+      const createdAt = timestamp();
+      book.cycles[year] = {...emptyCycle(),clients:roster.map(({id,name,owner,createdBy}) =>
+        ({id,name,owner,createdBy,createdAt,notes:''}))};
+    },'Work year started.',String(year));
+  },'Start year');
+}
+
 function nextClientId(state) {
   return 'C' + String(state.nextClient++).padStart(3, '0');
 }
@@ -306,17 +374,21 @@ function heading(name, buttons = []) {
   row.append(node('h1', name), actions);
   view.append(row);
 }
-function change(update, message) {
+function change(update, message, nextYear = activeYear) {
   // Reload before changing state so sequential edits from other tabs are preserved.
-  data = store.read();
+  book = store.read();
+  data = readCycle();
   try {
     requireRule(canWrite(),user()?.level === 'Viewer' ? 'Viewers have read-only access.' : 'This account is inactive.');
     update();
-    store.write(data);
+    book.cycles[activeYear] = {clients:data.clients,entries:data.entries,events:data.events};
+    store.write(book);
   } catch (error) {
-    data = store.read();
+    book = store.read();
+    data = readCycle();
     throw error;
   }
+  if (nextYear !== activeYear) selectYear(nextYear);
   $('feedback').textContent = message;
   render();
 }
@@ -384,17 +456,115 @@ function access(entry) {
   if (!person.active) return 'INACTIVE USER';
   return hasStageAccess(person, entry.stage) ? 'OK' : 'UNAUTHORIZED';
 }
+const dayMs = 86400000;
+const dayNumber = value => Date.parse(value + 'T00:00:00Z') / dayMs;
+const planDateFormat = new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeZone:'UTC'});
+const formatPlanDay = day => Number.isFinite(day) ? planDateFormat.format(new Date(day * dayMs)) : '—';
+const formatPlanDate = value => formatPlanDay(dayNumber(value));
+
+function scheduleFields(client = {}) {
+  const durations = node('fieldset',undefined,'access-options');
+  durations.append(node('legend','Stage timeframes in calendar days'));
+  stages.forEach((stage,index) => {
+    const control = input('number',client.stageDays?.[index] ?? '');
+    control.min = '1';
+    control.max = '3660';
+    durations.append(field(stage,'days' + index,control));
+  });
+  return [
+    field('Work start date','workStart',input('date',client.workStart || '')),
+    field('Client deadline','deadline',input('date',client.deadline || '')),
+    durations
+  ];
+}
+
+function readSchedule(values) {
+  const workStart = values.get('workStart') || '';
+  const deadline = values.get('deadline') || '';
+  requireRule([workStart,deadline].every(date => !date || Number.isFinite(dayNumber(date))),'Enter valid work start and deadline dates.');
+  requireRule(!workStart || !deadline || dayNumber(workStart) <= dayNumber(deadline),'The deadline must be on or after the work start date.');
+  const stageDays = stages.map((_,index) => {
+    const value = values.get('days' + index);
+    return value ? Number(value) : null;
+  });
+  requireRule(stageDays.every(days => days === null || Number.isInteger(days) && days >= 1 && days <= 3660),
+    'Enter stage timeframes in whole days from 1 to 3660.');
+  return {workStart,deadline,stageDays};
+}
+
+const canEditSchedule = client => canWrite() &&
+  (owner() || user().level === 'Editor' || client.createdBy === user().id);
+
+function showSchedule(id) {
+  const client = clientFor(id);
+  if (!client) return;
+  let nextDay = dayNumber(client.workStart);
+  const rows = stages.map((stage,index) => {
+    const days = client.stageDays?.[index];
+    const start = nextDay;
+    const end = days ? start + days - 1 : NaN;
+    nextDay = end + 1;
+    return [badge(stage,'stage-' + (index + 1)),days ?? '—',formatPlanDay(start),formatPlanDay(end)];
+  });
+  const schedule = table(['Stage','Days','Planned start','Planned end'],rows,'');
+  schedule.classList.add('schedule-table');
+  const fields = [
+    node('p','Work start: ' + formatPlanDate(client.workStart) + ' · Deadline: ' + formatPlanDate(client.deadline)),
+    schedule
+  ];
+  if (nextDay - 1 > dayNumber(client.deadline)) fields.push(node('p','The planned stages extend past the client deadline.','flag'));
+  const editable = canEditSchedule(client);
+  openForm(client.name + ' · ' + activeYear,fields,() => {
+    if (!editable) return;
+    editSchedule(id);
+    return false;
+  },editable ? 'Edit work plan' : 'Close');
+}
+
+function editSchedule(id) {
+  const client = clientFor(id);
+  if (!client || !canEditSchedule(client)) return;
+  openForm('Edit work plan',scheduleFields(client),values => change(() => {
+    const current = clientFor(id);
+    requireRule(current && canEditSchedule(current),'This account cannot edit the work plan.');
+    Object.assign(current,readSchedule(values));
+  },'Work plan saved.'));
+}
+
+let deadlineSignature;
+function renderDeadlineReminders() {
+  const date = dayNumber(today());
+  const upcoming = data.clients.filter(item => !item.closure && item.deadline)
+    .map(client => ({client,days:dayNumber(client.deadline) - date}))
+    .filter(({days}) => days <= 2)
+    .sort((a,b) => a.days - b.days);
+  const signature = JSON.stringify([activeYear,upcoming.map(({client,days}) => [client.id,client.name,days])]);
+  if (signature === deadlineSignature) return;
+  deadlineSignature = signature;
+  const banner = $('deadline-reminders');
+  banner.replaceChildren();
+  if (!upcoming.length) return;
+  const list = node('ul');
+  for (const {client,days} of upcoming) {
+    const when = days < 0 ? 'overdue' : days === 0 ? 'due today' : days === 1 ? 'due tomorrow' : 'due in 2 days';
+    const item = node('li',client.name + ' · ' + when + ' · ' + formatPlanDate(client.deadline));
+    list.append(item);
+  }
+  banner.append(node('strong','Client deadline reminders'),list);
+}
+
 function addClient() {
   openForm('Add client', [
     field('Client name','name',input('text'),true),
     field('Client owner','owner',input('text',user().name)),
-    field('Notes','notes',notes())
+    field('Notes','notes',notes()),
+    ...scheduleFields()
   ], values => change(() => {
     requireRule(canWrite(),'This account is inactive.');
     const name = values.get('name').trim();
     requireRule(name,'Enter a client name.');
-    const id = nextClientId(data);
-    data.clients.push({id, name, owner:values.get('owner').trim(), notes:values.get('notes').trim(), createdBy:user().id, createdAt:timestamp()});
+    const id = nextClientId(book);
+    data.clients.push({id, name, owner:values.get('owner').trim(), notes:values.get('notes').trim(), createdBy:user().id, createdAt:timestamp(),...readSchedule(values)});
   },'Client added.'));
 }
 function stageTaken(clientId, stage, original) {
@@ -686,7 +856,7 @@ function deleteClient(id) {
   if (!owner() || !client) return;
   const count = data.entries.filter(entry => entry.client === id).length;
   openForm('Delete client', [
-    node('p', 'Permanently delete ' + client.name + ' and its ' + count + ' process ' + (count === 1 ? 'entry' : 'entries') + '? A deletion record will remain in Admin Actions.'),
+    node('p', 'Permanently delete ' + client.name + ' and its ' + count + ' process ' + (count === 1 ? 'entry' : 'entries') + ' from ' + activeYear + '? A deletion record will remain in Admin Actions.'),
     field('Reason','reason',notes(),true)
   ], values => change(() => {
     requireRule(owner(),'Only the owner can delete a client.');
@@ -861,7 +1031,7 @@ function history(clientId) {
     return item;
   });
   if (!items.length) items.push(node('li','No process history recorded yet.','muted'));
-  $('history-context').textContent = client.name + ' · ' + records.length + ' recorded events';
+  $('history-context').textContent = client.name + ' · ' + activeYear + ' · ' + records.length + ' recorded events';
   $('history-list').replaceChildren(...items);
   $('history-dialog').showModal();
 }
@@ -885,9 +1055,9 @@ function logRows() {
 function exportCsv() {
   if (user().level === 'Viewer') return;
   const rows = [
-    ['Client ID','Client Name','Latest stage','Latest status','Latest activity date','Changed by','Recorded at','Latest comment','Access check'],
+    ['Work year','Client ID','Client Name','Latest stage','Latest status','Latest activity date','Changed by','Recorded at','Latest comment','Access check'],
     ...logRows().map(record => [
-      record.clientId, clientFor(record.clientId)?.name ?? '', stages[(record.stage || 0) - 1] || '', record.status || '',
+      activeYear, record.clientId, clientFor(record.clientId)?.name ?? '', stages[(record.stage || 0) - 1] || '', record.status || '',
       record.at.slice(0,10), author(record.by), record.at, record.comment || '', record.entry ? access(record.entry) : ''
     ])
   ];
@@ -899,7 +1069,7 @@ function exportCsv() {
   const blob = new Blob([rows.map(row => row.map(escapeCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
   const url = URL.createObjectURL(blob), link = node('a');
   link.href = url;
-  link.download = 'process-log.csv';
+  link.download = 'process-log-' + activeYear + '.csv';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
 }
@@ -1031,19 +1201,20 @@ function renderClients() {
     const current = currentClientEntry(client);
     const latestStage = current?.stage;
     const actions = node('div',undefined,'actions');
+    actions.append(button('Work plan',() => showSchedule(client.id)));
     if (client.closure && owner()) actions.append(button('Reopen',() => adminAction('Reopen',client.id)));
     if (client.closure && canLock() && canSetStatus('In progress') && current) actions.append(button('Reopen and move',() => moveStageForm(current)));
     if (!client.closure && latestStage === 5 && canLock()) actions.append(button('Close client',() => closeRecordedClient(client)));
     if (owner()) actions.append(button('Delete client',() => deleteClient(client.id)));
     return [client.id,client.name,client.owner,latestStage ? badge(stages[latestStage - 1],'stage-' + latestStage) : 'Awaiting first action',
-      badge(client.closure ? 'Closed' : 'Open'),client.notes,actions];
+      badge(client.closure ? 'Closed' : 'Open'),formatPlanDate(client.workStart),formatPlanDate(client.deadline),client.notes,actions];
   });
-  view.append(table(['ID','Company','Client owner','Current stage','Status','Notes','Actions'],rows,'No clients yet.'));
+  view.append(table(['ID','Company','Client owner','Current stage','Status','Work start','Deadline','Notes','Actions'],rows,'No clients for ' + activeYear + '.'));
 }
 function renderSummary() {
   heading('Summary');
   const dateFormat = new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'numeric'});
-  view.append(node('p','User access and audit progress · ' + dateFormat.format(new Date()),'summary-intro muted'));
+  view.append(node('p','Work year ' + activeYear + ' · Report date ' + dateFormat.format(new Date()),'summary-intro muted'));
 
   const stageTotals = stages.map(() => ({actions:0,clients:0,violations:0}));
   const actionsByClient = new Map();
@@ -1252,6 +1423,10 @@ function renderRoles() {
   ]),'No accounts.'));
 }
 function render() {
+  workYear.replaceChildren(...yearsOf(book).map(year => new Option(year,year)));
+  workYear.value = activeYear;
+  $('start-year').hidden = !owner() || !canWrite();
+  renderDeadlineReminders();
   const views = [['Process Log',renderLog],['Clients',renderClients]];
   if (summary()) views.push(['Summary',renderSummary]);
   if (owner()) views.push(['Admin Actions',renderEvents],['Users & Roles',renderRoles]);
@@ -1266,7 +1441,21 @@ function render() {
 }
 account.replaceChildren(...data.users.map(person => new Option(person.name,person.id)));
 account.onchange = () => {$('feedback').textContent = ''; render();};
-window.addEventListener('storage',event => {if (event.key === key) {data = store.read(); render();}});
+workYear.onchange = () => {
+  $('feedback').textContent = '';
+  selectYear(workYear.value);
+  render();
+};
+$('start-year').onclick = startYear;
+window.addEventListener('storage',event => {
+  if (event.key !== key) return;
+  book = store.read();
+  if (!book.cycles[activeYear]) selectYear(yearsOf(book)[0]);
+  else data = readCycle();
+  render();
+});
+window.addEventListener('focus',renderDeadlineReminders);
+setInterval(renderDeadlineReminders,60000);
 render();
 </script>
 </body>

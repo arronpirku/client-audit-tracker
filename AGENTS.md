@@ -31,6 +31,12 @@
 - Only Owner and Editor can open Process History. Include stage entries, stage changes, before/after edits, comments, approvals, timestamps, and administrative events. Keep Owner-only process-entry deletion available from history.
 - Keep Process Log filters and CSV export aligned with the latest-per-client rows.
 
+## Annual cycles and work plans
+
+- Keep clients, work plans, process entries, closure, and administrative events scoped to the selected work year. Account permissions and client ID allocation span years. Deleting or editing a client within one year must leave other years intact.
+- The Owner starts a work year. Copy only client identity and ownership from the closest earlier year. Start without work notes, start dates, deadlines, stage durations, actions, approvals, locks, or closure.
+- Stage timeframes are sequential calendar days starting on the planned work start date. Show a deadline reminder in the tracker for open clients starting two calendar days before their deadline.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
