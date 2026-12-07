@@ -98,26 +98,58 @@ const statusOptions = ['In progress', 'Completed', 'Closed'];
 const grantableStatuses = ['In progress', 'Completed'];
 const key = 'client-audit-tracker-v1';
 const createDemoViewer = () => ({id:'viewer', name:'Demo Viewer', level:'Viewer', stages:[], active:true, summary:true});
+
+function removeUntouchedDemoClients(state) {
+  const originalEntries = new Map();
+  const clientsWithActivity = new Set(state.events.map(event => event.client));
+  for (const entry of state.entries) {
+    const generated = entry.id === 'demo-' + entry.client && entry.author === 'owner';
+    const hasLaterApproval = entry.approvals?.some(approval => approval.by !== entry.author || approval.at !== entry.at);
+    if (generated && !entry.edits?.length && !entry.lock && !hasLaterApproval) {
+      originalEntries.set(entry.client,entry);
+    } else {
+      clientsWithActivity.add(entry.client);
+    }
+  }
+
+  const removable = new Set();
+  for (const client of state.clients) {
+    const sample = originalEntries.get(client.id);
+    if (!sample || clientsWithActivity.has(client.id)) continue;
+    // The old initializer created the client and its sample entry at the same instant.
+    if (client.createdBy !== 'owner' || client.createdAt !== sample.at ||
+      client.notes !== 'Fictional client for testing the audit workflow.') continue;
+    if (client.closure && (client.closure.entry !== sample.id || client.closure.at !== sample.at ||
+      client.closure.by !== sample.author)) continue;
+    removable.add(client.id);
+  }
+  if (!removable.size) return false;
+
+  state.clients = state.clients.filter(client => !removable.has(client.id));
+  state.entries = state.entries.filter(entry => !removable.has(entry.client));
+  return true;
+}
+
 const store = {
   read() {
     const data = localStorage.getItem(key);
     if (data) {
       const state = JSON.parse(data);
-      let accessUpdated = false;
+      let storageUpdated = removeUntouchedDemoClients(state);
       if (!state.users.some(person => person.id === 'viewer')) {
         state.users.push(createDemoViewer());
-        accessUpdated = true;
+        storageUpdated = true;
       }
       const defaultStages = {Owner:[1,2,3,4,5],Editor:[1,2,3,4,5],Approver:[1,2,3],Contributor:[1,2]};
       for (const person of state.users || []) {
         if (!Array.isArray(person.stages)) {
           person.stages = [...(defaultStages[person.level] || [])];
-          accessUpdated = true;
+          storageUpdated = true;
         } else {
           const validStages = [...new Set(person.stages.filter(stage => Number.isInteger(stage) && stage >= 1 && stage <= 5))];
           if (validStages.length !== person.stages.length) {
             person.stages = validStages;
-            accessUpdated = true;
+            storageUpdated = true;
           }
         }
       }
@@ -126,9 +158,9 @@ const store = {
       if (demoApprover && demoApprover.level === 'Contributor' && demoApprover.name === 'Contributor') {
         demoApprover.level = 'Approver';
         demoApprover.name = 'Demo Approver';
-        accessUpdated = true;
+        storageUpdated = true;
       }
-      if (accessUpdated) localStorage.setItem(key,JSON.stringify(state));
+      if (storageUpdated) localStorage.setItem(key,JSON.stringify(state));
       return state;
     }
     return {
@@ -222,37 +254,6 @@ const today = () => {
 function nextClientId(state) {
   return 'C' + String(state.nextClient++).padStart(3, '0');
 }
-
-function initializeDemo(state) {
-  const samples = [
-    ['Alderwick Studio', 'In progress', 'Kickoff held. Confirming the audit scope and reporting period.'],
-    ['Brindle Harbor Logistics', 'In progress', 'Trial balance received. Bank statements are still pending.'],
-    ['Copper Fern Retail', 'In progress', 'Document review complete. Waiting for reviewer approval.'],
-    ['Dovewell Manufacturing', 'Completed', 'Draft audit report prepared and sent for internal review.'],
-    ['Elmspire Services', 'Closed', 'Final report issued and the audit file closed.']
-  ];
-  const notes = 'Fictional client for testing the audit workflow.';
-  const empty = !state.clients.length && !state.entries.length;
-  const at = timestamp(), date = today();
-  let changed = false;
-
-  for (const [index, [sample, status, comment]] of samples.entries()) {
-    const name = 'Demo — ' + sample;
-    let client = state.clients.find(item => item.name === name && item.notes === notes);
-    if (empty) {
-      client = {id:nextClientId(state), name, owner:'Owner', notes, createdBy:'owner', createdAt:at};
-      state.clients.push(client);
-    }
-    if (!client || client.closure || state.entries.some(entry => entry.client === client.id)) continue;
-    const entry = {id:'demo-' + client.id, client:client.id, stage:index + 1, status, date, comment, author:'owner', at, edits:[], approvals:status === 'Completed' ? [{by:'owner',at,stage:index + 1,comment}] : []};
-    state.entries.push(entry);
-    if (status === 'Closed') client.closure = {at, by:'owner', entry:entry.id};
-    changed = true;
-  }
-  if (changed) store.write(state);
-}
-
-initializeDemo(data);
 
 function node(tag, value, className) {
   const element = document.createElement(tag);
