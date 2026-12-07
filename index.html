@@ -6,7 +6,7 @@
 <title>Client Audit Tracker</title>
 <style>
 :root{font:15px system-ui,sans-serif;color:#152d4a;background:#fbfcfd;--line:#d8e2eb;--navy:#173654;--gold:#c6ae78}*{box-sizing:border-box}body{margin:0}header{background:#fbfcfd;color:var(--navy);border-bottom:3px solid var(--gold);padding:22px max(24px,calc((100vw - 1160px)/2));display:flex;justify-content:space-between;align-items:center;gap:20px}header strong{font-size:19px}header label{display:flex;align-items:center;gap:9px}main{max-width:1208px;margin:auto;padding:36px 24px}nav,.actions,.filters{display:flex;gap:8px;flex-wrap:wrap}nav{border-bottom:1px solid var(--line);padding-bottom:12px}h1{font-size:34px;letter-spacing:-.04em;margin:0}h2{margin-top:0}.heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:30px 0 18px;flex-wrap:wrap}button,input,select,textarea{font:inherit;border:1px solid #8d9fb2;border-radius:7px;padding:8px 10px;background:white;color:inherit}button{cursor:pointer}button:hover{border-color:var(--navy)}button.primary,nav button[aria-current]{background:var(--navy);color:white;border-color:var(--navy)}.panel{border:1px solid var(--line);background:white;border-radius:13px;overflow:auto}.filters{padding:14px;border-bottom:1px solid var(--line)}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:13px 14px;border-bottom:1px solid #e3eaf0;vertical-align:top}th{color:#354e68;font-size:13px;background:#f5f7f8}tr:last-child td{border-bottom:0}.badge{display:inline-block;border-radius:16px;padding:4px 9px;background:#f0f4f7;font-size:13px}.flag{background:#fae6d9;color:#843d20}.stage-1{background:#DCEAF7}.stage-2{background:#F2CFEE}.stage-3{background:#FFFF00}.stage-4{background:#B4E5A2}.stage-5{background:#FBE3D6}.muted{color:#4a6177}.empty{padding:24px}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:18px}.card{padding:17px}.card strong{display:block;font-size:28px;margin-top:5px}dialog{width:min(460px,calc(100% - 24px));border:1px solid var(--line);border-radius:12px;padding:24px;color:inherit}dialog::backdrop{background:#152d4ab0}form label{display:grid;gap:5px;margin:11px 0}form label:has(input[type=checkbox]){display:flex;align-items:center}textarea{resize:vertical}#feedback{margin:14px 0;color:#173654}#feedback:empty{display:none}#error{color:#a12920}footer{margin-top:24px;font-size:13px}@media(max-width:540px){header{align-items:flex-start;flex-direction:column}main{padding:22px 14px}}
-form fieldset.stage-access{border:1px solid var(--line);border-radius:8px;padding:8px 14px;margin:12px 0}form fieldset.stage-access legend{font-weight:650;padding:0 5px}form fieldset.stage-access label{display:flex;align-items:center;gap:8px;margin:6px 0}
+form fieldset.access-options{border:1px solid var(--line);border-radius:8px;padding:8px 14px;margin:12px 0}form fieldset.access-options legend{font-weight:650;padding:0 5px}form fieldset.access-options label{display:flex;align-items:center;gap:8px;margin:6px 0}form fieldset.access-options p{margin:6px 0}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
 .brand{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}.brand img{display:block;width:210px;max-width:100%;height:auto}
 #history-dialog{width:min(760px,calc(100% - 24px));max-height:calc(100% - 32px);overflow-y:auto}
@@ -95,6 +95,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 'use strict';
 const stages = ['Data Introduction', 'Upload Documents', 'On Approval', 'Audit Report', 'Audit Report Finalize'];
 const statusOptions = ['In progress', 'Completed', 'Closed'];
+const grantableStatuses = ['In progress', 'Completed'];
 const key = 'client-audit-tracker-v1';
 const createDemoViewer = () => ({id:'viewer', name:'Demo Viewer', level:'Viewer', stages:[], active:true, summary:true});
 const store = {
@@ -157,14 +158,25 @@ const canWrite = (person = user()) => Boolean(person?.active && person.level !==
 const hasStageAccess = (person, stage) => person?.active && Number.isInteger(stage) && stage >= 1 && stage <= stages.length &&
   (person.level === 'Owner' || (Array.isArray(person.stages) && person.stages.includes(stage)));
 const allowed = (person, stage) => canWrite(person) && hasStageAccess(person,stage);
-const canSetCompleted = () => user()?.active && ['Owner','Editor'].includes(user().level);
+const approvalLevels = ['Owner','Editor'];
+const defaultStatusAccess = level => approvalLevels.includes(level) ? grantableStatuses :
+  level === 'Viewer' ? [] : ['In progress'];
+const statusAccess = (person, level = person.level) => Array.isArray(person.statusAccess)
+  ? person.statusAccess : defaultStatusAccess(level);
+const canSetStatus = (status, person = user()) => canWrite(person) && statusAccess(person).includes(status);
+const canApproveCompletion = () => canSetStatus('Completed') && approvalLevels.includes(user().level);
 const canLock = () => owner() && allowed(user(), 5);
+const canAddAction = () => canLock() || grantableStatuses.some(status => canSetStatus(status));
+function canSaveActionStatus(status, stage, original) {
+  if (status === 'Closed') return !original && stage === 5 && canLock();
+  return grantableStatuses.includes(status) &&
+    ((original?.status === status && original.stage === stage) || canSetStatus(status));
+}
 const clientFor = id => data.clients.find(client => client.id === id);
 const author = id => data.users.find(person => person.id === id)?.name || 'Unknown';
 const locked = entry => Boolean(entry.lock || clientFor(entry.client)?.closure);
 const canEdit = entry => canWrite() && allowed(user(),entry.stage) && !locked(entry) && (owner() || entry.author === user().id) &&
-  (entry.status !== 'Completed' || canSetCompleted());
-const approvalLevels = ['Owner','Editor'];
+  (entry.status !== 'Completed' || approvalLevels.includes(user().level) || canSetStatus('Completed'));
 const roleApproval = (entry, level) => (entry.approvals || []).find(approval => data.users.find(person => person.id === approval.by)?.level === level);
 const approvedRole = entry => approvalLevels.map(level => roleApproval(entry,level)).find(Boolean);
 const approvalsComplete = entry => Boolean(approvedRole(entry));
@@ -174,8 +186,8 @@ const approvalSummary = entry => {
   const level = data.users.find(person => person.id === approval.by)?.level || 'Approver';
   return 'Approved by ' + author(approval.by) + ' (' + level + ') at ' + displayTime(approval.at);
 };
-const canMarkCompleted = entry => canSetCompleted() && allowed(user(),entry.stage) && entry.status === 'In progress' && !locked(entry);
-const canApprove = entry => canSetCompleted() && allowed(user(),entry.stage) && entry.status === 'Completed' && !approvalsComplete(entry) && !locked(entry);
+const canMarkCompleted = entry => canSetStatus('Completed') && allowed(user(),entry.stage) && entry.status === 'In progress' && !locked(entry);
+const canApprove = entry => canApproveCompletion() && allowed(user(),entry.stage) && entry.status === 'Completed' && !approvalsComplete(entry) && !locked(entry);
 const canEnterStage = (clientId, stage) => stage === 1 || (() => {
   const previous = data.entries.find(entry => entry.client === clientId && entry.stage === stage - 1);
   return previous?.status === 'Completed' && approvalsComplete(previous);
@@ -396,15 +408,16 @@ function confirmClose(client, action) {
 
 function actionForm(entry, selectedClient) {
   const editing = Boolean(entry);
-  const canMoveStage = editing && canMoveAcrossStages() && allowed(user(),entry.stage);
-  const choices = data.clients.filter(client => !client.closure || canLock());
+  const canMoveStage = editing && canMoveAcrossStages() && allowed(user(),entry.stage) &&
+    grantableStatuses.some(status => canSetStatus(status));
+  const choices = data.clients.filter(client => !client.closure || (canLock() && canSetStatus('In progress')));
   const client = editing ? null : select(choices.map(item => [item.id,item.id + ' · ' + item.name + (item.closure ? ' · Closed' : '')]),selectedClient);
   if (!editing) {
     client.onchange = () => actionForm(null,client.value);
     const selected = clientFor(client.value);
     if (canLock() && selected && (selected.closure || !nextUnrecordedStage(selected.id))) {
       const current = currentClientEntry(selected);
-      if (current && (selected.closure || !current.lock)) {
+      if (current && (selected.closure || !current.lock) && canSetStatus(statusAfterMove(current,selected.closure))) {
         const action = selected.closure ? 'Reopen and move' : 'Move stage';
         openForm('Change client stage',[field('Client','client',client,true),
           node('p','Current stage: ' + stages[current.stage - 1])],() => {
@@ -418,11 +431,14 @@ function actionForm(entry, selectedClient) {
   const stage = editing && !canMoveStage ? null : select([]);
   const status = select([]);
   const updateStatuses = current => {
-    status.replaceChildren(...statusOptions.filter(item =>
-      (item !== 'Completed' || canSetCompleted()) &&
-      (item !== 'Closed' || (!editing && stage.value === '5' && canLock()))
-    ).map(item => new Option(item,item)));
-    if (current && [...status.options].some(option => option.value === current)) status.value = current;
+    const stageNumber = Number(stage?.value ?? entry?.stage);
+    const options = statusOptions.filter(item => canSaveActionStatus(item,stageNumber,entry));
+    status.replaceChildren(...options.map(item => new Option(item,item)));
+    if (options.includes(current)) status.value = current;
+    else if (!options.length || editing) {
+      status.prepend(new Option(options.length ? 'Choose an allowed status' : 'No status available',''));
+      status.value = '';
+    }
   };
   const updateStages = (selected, currentStatus, clientId, original = null) => {
     const nextStage = original ? null : nextUnrecordedStage(clientId);
@@ -474,11 +490,16 @@ function currentClientEntry(client) {
   return records.sort((a,b) => Date.parse(b.at) - Date.parse(a.at) || b.order - a.order)[0]?.entry;
 }
 
+function statusAfterMove(entry, closure) {
+  return closure || entry.status === 'Closed' ? 'In progress' : entry.status;
+}
+
 function moveStageForm(entry) {
   const client = clientFor(entry.client);
   const closure = client?.closure;
   if (!client || !canMoveAcrossStages() || !allowed(user(),entry.stage) || (entry.lock && !closure)) return;
   if (closure && (!canLock() || closure.entry !== entry.id)) return;
+  if (!canSetStatus(statusAfterMove(entry,closure))) return;
   const options = stages.flatMap((label,index) => {
     const stage = index + 1;
     if (stage === entry.stage || !allowed(user(),stage)) return [];
@@ -508,6 +529,8 @@ function moveStageForm(entry) {
     const liveClient = clientFor(current.client);
     requireRule(liveClient && liveClient.closure?.at === closure?.at,'The client changed. Open the stage menu again.');
     if (closure) requireRule(canLock() && liveClient.closure.entry === current.id,'Only the active Owner can reopen this client.');
+    const status = statusAfterMove(current,closure);
+    requireRule(canSetStatus(status),'This account cannot set ' + status + '.');
     const nextStage = Number(values.get('stage'));
     requireRule(Number.isInteger(nextStage) && nextStage >= 1 && nextStage <= stages.length,'Choose a valid stage.');
     requireRule(allowed(user(),nextStage),'Account lacks access to the selected stage.');
@@ -526,10 +549,10 @@ function moveStageForm(entry) {
     }
     if (replaced) archiveStageEntry(current,replaced,nextStage,at);
     const before = {client:current.client,stage:current.stage,status:current.status,date:current.date,comment:current.comment};
-    const after = {...before,stage:nextStage,status:closure || current.status === 'Closed' ? 'In progress' : current.status};
+    const after = {...before,stage:nextStage,status};
     (current.edits ||= []).push({at,by:user().id,before,after});
     Object.assign(current,after);
-    current.approvals = current.status === 'Completed'
+    current.approvals = status === 'Completed' && canApproveCompletion()
       ? [{by:user().id,at,stage:nextStage,comment:current.comment}] : [];
   },closure ? 'Client reopened and stage moved.' : 'Stage moved.'),action);
 }
@@ -557,8 +580,7 @@ function saveAction(values,id) {
     requireRule(client && !client.closure,'Choose an open client.');
     requireRule(allowed(user(),stage),'Account lacks access to this stage.');
     requireRule(!id || stage === original.stage || canMoveAcrossStages(),'Only the Owner or Editor can move an action to another stage.');
-    requireRule(statusOptions.includes(status) && (status !== 'Completed' || canSetCompleted()) &&
-      (status !== 'Closed' || (!id && stage === 5 && canLock())), 'This account cannot set that status.');
+    requireRule(canSaveActionStatus(status,stage,original),'This account cannot set that status.');
     const occupied = data.entries.find(entry => entry.id !== original?.id && entry.client === client.id && entry.stage === stage);
     const replaced = id && stage !== original.stage ? occupied : null;
     requireRule(!occupied || (Boolean(replaced) && canMoveAcrossStages() && !locked(occupied)),'This client already has an action for ' + stages[stage - 1] + '.');
@@ -567,18 +589,20 @@ function saveAction(values,id) {
       : 'The previous stage must be completed and approved by the Owner or Editor before proceeding.');
     const updates = {client:client.id,stage,status,date:values.get('date'),comment:values.get('comment').trim()};
     const at = timestamp();
+    const approvals = status === 'Completed' && canApproveCompletion()
+      ? [{by:user().id,at,stage,comment:updates.comment}] : [];
     if (id) {
       if (replaced) archiveStageEntry(original,replaced,stage,at);
       const before = Object.fromEntries(Object.keys(updates).map(name => [name, original[name]]));
       if (Object.keys(updates).every(name => before[name] === updates[name])) return;
       original.edits.push({at, by:user().id, before, after:updates});
       Object.assign(original,updates);
-      original.approvals = status === 'Completed' ? [{by:user().id,at,stage,comment:updates.comment}] : [];
+      if (before.stage !== stage || before.status !== status) original.approvals = approvals;
       return;
     }
     const idBytes = crypto.getRandomValues(new Uint8Array(16));
     const entryId = Array.from(idBytes, byte => byte.toString(16).padStart(2, '0')).join('');
-    const entry = {id:entryId,...updates,author:user().id,at,edits:[],approvals:status === 'Completed' ? [{by:user().id,at,stage,comment:updates.comment}] : []};
+    const entry = {id:entryId,...updates,author:user().id,at,edits:[],approvals};
     data.entries.push(entry);
     if (status === 'Closed') {
       client.closure = {at,by:user().id,entry:entry.id};
@@ -621,8 +645,8 @@ function markCompleted(id) {
     current.edits ||= [];
     current.edits.push({at,by:user().id,before:{status:current.status},after:{status:'Completed'}});
     current.status = 'Completed';
-    current.approvals = [{by:user().id,at,stage:current.stage,comment:current.comment}];
-  },'Marked Completed. Waiting for the other role to approve.');
+    current.approvals = canApproveCompletion() ? [{by:user().id,at,stage:current.stage,comment:current.comment}] : [];
+  },canApproveCompletion() ? 'Marked Completed and approved.' : 'Marked Completed. Waiting for Owner or Editor approval.');
 }
 
 function reopenClient(client,entry,reason,at,nextStage) {
@@ -877,7 +901,8 @@ function exportCsv() {
 }
 function renderLog() {
   const buttons = user().level === 'Viewer' ? [] : [button('Export CSV',exportCsv)];
-  if (canWrite() && data.clients.some(client => !client.closure || canLock())) buttons.push(button('Add action',() => actionForm(),true));
+  const hasEligibleClient = data.clients.some(client => !client.closure || (canLock() && canSetStatus('In progress')));
+  if (canAddAction() && hasEligibleClient) buttons.push(button('Add action',() => actionForm(),true));
   heading('Process Log',buttons);
   const filters = node('div',undefined,'filters panel process-filters');
   const search = input('search', filter.client);
@@ -927,10 +952,10 @@ function logActionMenu(record, label) {
   if (canSeeProcessHistory()) actions.push(['History',() => history(record.clientId)]);
   if (entry && canEdit(entry)) actions.push(['Edit',() => actionForm(entry)]);
   const client = clientFor(record.clientId);
-  const closedEntry = client?.closure && canLock() && currentClientEntry(client);
+  const closedEntry = client?.closure && canLock() && canSetStatus('In progress') && currentClientEntry(client);
   if (closedEntry) {
     actions.push(['Reopen and move',() => moveStageForm(closedEntry)]);
-  } else if (entry && canMoveAcrossStages() && allowed(user(),entry.stage) && !locked(entry)) {
+  } else if (entry && canMoveAcrossStages() && allowed(user(),entry.stage) && !locked(entry) && canSetStatus(statusAfterMove(entry))) {
     actions.push(['Move stage',() => moveStageForm(entry)]);
   }
   if (entry && canMarkCompleted(entry)) actions.push(['Mark Completed',() => markCompleted(entry.id)]);
@@ -1003,7 +1028,7 @@ function renderClients() {
     const latestStage = current?.stage;
     const actions = node('div',undefined,'actions');
     if (client.closure && owner()) actions.append(button('Reopen',() => adminAction('Reopen',client.id)));
-    if (client.closure && canLock() && current) actions.append(button('Reopen and move',() => moveStageForm(current)));
+    if (client.closure && canLock() && canSetStatus('In progress') && current) actions.append(button('Reopen and move',() => moveStageForm(current)));
     if (!client.closure && latestStage === 5 && canLock()) actions.append(button('Close client',() => closeRecordedClient(client)));
     if (owner()) actions.append(button('Delete client',() => deleteClient(client.id)));
     return [client.id,client.name,client.owner,latestStage ? badge(stages[latestStage - 1],'stage-' + latestStage) : 'Awaiting first action',
@@ -1130,7 +1155,7 @@ function deleteAdminAction(event) {
   },'Admin action deleted.'),'Delete action');
 }
 function stageAccessField(person) {
-  const group = node('fieldset',undefined,'stage-access');
+  const group = node('fieldset',undefined,'access-options');
   group.append(node('legend','Stage access'));
   if (person.level === 'Owner') group.append(node('p','Owner accounts always retain access to all stages.','muted'));
   stages.forEach((stage,index) => {
@@ -1148,16 +1173,31 @@ function editRole(person) {
   if (!owner()) return;
   const accessLevel = select(accessLevels.map(level => [level,level]),person.level);
   const stageAccessFieldset = stageAccessField(person);
-  const updateStageAccess = () => {
+  const statusFieldset = node('fieldset',undefined,'access-options');
+  statusFieldset.append(node('legend','Client status access'));
+  const statusControls = grantableStatuses.map(status => {
+    const checkbox = input('checkbox');
+    statusFieldset.append(field('Can set ' + status,'statusAccess',checkbox));
+    checkbox.value = status;
+    return checkbox;
+  });
+  statusFieldset.append(node('p','Only an Owner or Editor with Completed access can approve a completion. Closed is reserved for Owners at stage 5.','muted'));
+
+  const updateAccess = () => {
     const isViewer = accessLevel.value === 'Viewer';
-    stageAccessFieldset.disabled = isViewer;
-    stageAccessFieldset.hidden = isViewer;
+    for (const group of [stageAccessFieldset,statusFieldset]) {
+      group.disabled = isViewer;
+      group.hidden = isViewer;
+    }
+    const grants = statusAccess(person,accessLevel.value);
+    for (const checkbox of statusControls) checkbox.checked = grants.includes(checkbox.value);
   };
-  accessLevel.onchange = updateStageAccess;
-  updateStageAccess();
+  accessLevel.onchange = updateAccess;
+  updateAccess();
   openForm('Edit ' + person.name,[
     field('Access level','level',accessLevel),
     stageAccessFieldset,
+    statusFieldset,
     field('Sees Summary','summary',input('checkbox',person.summary)),
     field('Account access active','active',input('checkbox',person.active))
   ],values => change(() => {
@@ -1176,19 +1216,26 @@ function editRole(person) {
     requireRule(!active || level === 'Viewer' || stageAccess.length > 0,'Grant at least one stage or revoke account access.');
     role.level = level;
     role.stages = stageAccess;
+    if (level !== 'Viewer') {
+      const checked = values.getAll('statusAccess');
+      const grants = grantableStatuses.filter(status => checked.includes(status));
+      const defaults = defaultStatusAccess(level);
+      if (grants.length === defaults.length && grants.every(status => defaults.includes(status))) delete role.statusAccess;
+      else role.statusAccess = grants;
+    }
     role.summary = values.has('summary');
     role.active = active;
   },'Access level updated.'));
 }
 function renderRoles() {
   heading('Users & Roles');
-  view.append(node('p','Assign an access level, choose allowed stages, or revoke account access. At least one active Owner must remain.','muted'));
+  view.append(node('p','Manage account roles, stages and status permissions. At least one active Owner must remain.','muted'));
   view.append(table(['Account','Access level','Stages','Client statuses','Summary','Account status','Actions'],data.users.map(person => [
     person.name,person.level,
     person.level === 'Viewer' ? 'Read only' : person.level === 'Owner' ? 'All stages' :
       (person.stages || []).map(number => stages[number - 1]).filter(Boolean).join(', ') || 'None',
-    person.level === 'Viewer' ? 'Read only' : person.level === 'Owner' ? 'In progress, Completed, Closed (stage 5)' :
-      person.level === 'Editor' ? 'In progress, Completed' : 'In progress',
+    person.level === 'Viewer' ? 'Read only' :
+      [...statusAccess(person),...(person.level === 'Owner' ? ['Closed (stage 5)'] : [])].join(', ') || 'None',
     summary(person) ? 'Visible' : 'Hidden',
     person.active ? 'Active' : 'Access revoked',button('Manage access',() => editRole(person))
   ]),'No accounts.'));
