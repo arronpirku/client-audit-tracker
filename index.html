@@ -44,6 +44,29 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .entry-detail-grid dt{font-size:13px;color:#4a6177}
 .entry-detail-grid dd{margin:4px 0 0;overflow-wrap:anywhere}
 .entry-detail-comment{white-space:pre-wrap;overflow-wrap:anywhere}
+.summary-intro{margin:-8px 0 22px}
+.summary-section + .summary-section{margin-top:24px}
+.summary-section h2{margin:0 0 10px}
+.summary-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));margin:0}
+.summary-metrics .card{display:flex;flex-direction:column;justify-content:space-between}
+.summary-metrics strong,.summary-table :is(th,td){font-variant-numeric:tabular-nums}
+.summary-table :is(th,td){vertical-align:middle}
+.summary-table :is(th,td):not(:first-child){text-align:right}
+.summary-progress table{min-width:1020px}
+.summary-progress :is(th,td):first-child{
+  position:sticky;left:0;z-index:1;min-width:170px;max-width:230px;overflow-wrap:anywhere;
+  background:#fff;box-shadow:1px 0 var(--line)
+}
+.summary-progress th:first-child{background:#f5f7f8}
+.summary-progress :is(th,td):not(:first-child){text-align:center}
+.summary-progress th{max-width:125px}
+.summary-progress .badge{font-variant-numeric:tabular-nums}
+.summary-progress .summary-date{white-space:nowrap}
+.summary-client-id{display:block;margin-top:3px;font-size:12px}
+.summary-closed{background:#e5efe7;color:#244e35}
+.summary-scroll-note{display:none;margin:0 0 8px;font-size:13px}
+.summary-progress:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
+@media(max-width:1070px){.summary-scroll-note{display:block}}
 </style>
 </head>
 <body>
@@ -980,16 +1003,100 @@ function renderClients() {
 }
 function renderSummary() {
   heading('Summary');
-  const cards = node('div',undefined,'cards');
-  const issues = data.entries.filter(entry => access(entry) !== 'OK').length;
-  for (const [label,count] of [['Clients',data.clients.length],['Closed',data.clients.filter(client => client.closure).length],['Actions',data.entries.length],['Access flags',issues]]) {
+  const dateFormat = new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'numeric'});
+  view.append(node('p','User access and audit progress · ' + dateFormat.format(new Date()),'summary-intro muted'));
+
+  const stageTotals = stages.map(() => ({actions:0,clients:0,violations:0}));
+  const actionsByClient = new Map();
+  const actionsByAccount = new Map();
+  let lockedRows = 0;
+  let violations = 0;
+
+  for (const entry of data.entries) {
+    const hasViolation = access(entry) !== 'OK';
+    if (hasViolation) violations++;
+    if (locked(entry)) lockedRows++;
+    actionsByAccount.set(entry.author,(actionsByAccount.get(entry.author) || 0) + 1);
+
+    const stageTotal = stageTotals[entry.stage - 1];
+    if (!stageTotal) continue;
+    stageTotal.actions++;
+    if (hasViolation) stageTotal.violations++;
+    if (!actionsByClient.has(entry.client)) actionsByClient.set(entry.client,stages.map(() => 0));
+    actionsByClient.get(entry.client)[entry.stage - 1]++;
+  }
+
+  const clients = data.clients.map(client => {
+    const stage = currentClientEntry(client)?.stage;
+    const stageTotal = stageTotals[stage - 1];
+    if (stageTotal) stageTotal.clients++;
+    return {client,stage:stageTotal ? stage : null};
+  });
+
+  const actionCount = data.entries.length;
+  const compliance = actionCount ? ((actionCount - violations) / actionCount * 100).toFixed(1) + '%' : '—';
+  const metrics = [
+    ['Clients',clients.length],
+    ['Clients closed',clients.filter(({client}) => client.closure).length],
+    ['Active users',data.users.filter(person => person.active).length],
+    ['Total actions',actionCount],
+    ['Locked rows',lockedRows],
+    ['Violations',violations],
+    ['Compliance rate',compliance]
+  ];
+  const cards = node('div',undefined,'cards summary-metrics');
+  for (const [label,count] of metrics) {
     const card = node('div',label,'card panel');
     card.append(node('strong',count));
     cards.append(card);
   }
-  view.append(cards,table(['Stage','Actions'],stages.map((label,index) => [label,data.entries.filter(entry => entry.stage === index + 1).length]),'No actions.'),
-    node('h2','Actions by account','heading'),
-    table(['Account','Actions'],data.users.map(person => [person.name,data.entries.filter(entry => entry.author === person.id).length]),'No accounts.'));
+
+  const stageTable = table(['Stage','Actions','Clients currently at this stage','Violations'],
+    stageTotals.map(({actions,clients,violations},index) => [
+      badge(stages[index],'stage-' + (index + 1)), actions, clients,
+      violations ? badge(violations,'flag') : 0
+    ]),'No stages.');
+  stageTable.classList.add('summary-table');
+
+  const clientRows = clients.map(({client,stage}) => {
+    const identity = node('div');
+    identity.append(node('strong',client.name),node('span',client.id,'muted summary-client-id'));
+    const counts = actionsByClient.get(client.id);
+    const cells = stages.map((_,index) => {
+      const count = counts?.[index];
+      return count ? badge(count,'stage-' + (index + 1)) : node('span','—','muted');
+    });
+    return [identity,...cells,
+      stage ? badge(stages[stage - 1],'stage-' + stage) : node('span','Not started','muted'),
+      stage ?? '—',
+      client.closure ? badge('Closed','summary-closed') : badge('Open'),
+      client.closure ? node('span',dateFormat.format(new Date(client.closure.at)),'summary-date') : '—'];
+  });
+  const stageHeaders = stages.map((label,index) => badge(label,'stage-' + (index + 1)));
+  const progress = table(['Client',...stageHeaders,'Current stage','Stage no.','Client status','Closed date'],
+    clientRows,'No clients yet.');
+  if (clientRows.length) {
+    progress.classList.add('summary-table','summary-progress');
+    progress.tabIndex = 0;
+    progress.setAttribute('role','region');
+    progress.setAttribute('aria-labelledby','summary-progress-title');
+  }
+
+  const accounts = table(['Account','Actions'],
+    data.users.map(person => [person.name,actionsByAccount.get(person.id) || 0]),'No accounts.');
+  accounts.classList.add('summary-table');
+  for (const [title,content] of [['Key metrics',cards],['Actions by stage',stageTable],
+    ['Progress by client',progress],['Actions by account',accounts]]) {
+    const section = node('section',undefined,'summary-section');
+    const label = node('h2',title);
+    section.append(label);
+    if (content === progress && clientRows.length) {
+      label.id = 'summary-progress-title';
+      section.append(node('p','Scroll to see all stages and closure details.','summary-scroll-note muted'));
+    }
+    section.append(content);
+    view.append(section);
+  }
 }
 function renderEvents() {
   heading('Admin Actions');
