@@ -213,7 +213,7 @@ const workYear = $('work-year');
 const yearsOf = book => Object.keys(book.cycles).sort((a,b) => Number(b) - Number(a));
 let book = store.read();
 const savedYear = sessionStorage.getItem('client-audit-work-year');
-let activeYear = book.cycles[savedYear] ? savedYear : yearsOf(book)[0];
+let activeYear = book.cycles[savedYear] ? savedYear : yearsOf(book)[0] || '';
 let data = readCycle(), tab = 'Process Log', filter = {client:'', stage:'', status:'', author:''};
 function readCycle() {
   const cycle = book.cycles[activeYear] || emptyCycle();
@@ -292,6 +292,10 @@ const today = () => {
 };
 
 function selectYear(year) {
+  returnToHistoryClient = null;
+  for (const modal of [dialog,$('history-dialog'),$('entry-detail-dialog')]) {
+    if (modal.open) modal.close();
+  }
   activeYear = String(year);
   sessionStorage.setItem('client-audit-work-year',activeYear);
   data = readCycle();
@@ -300,7 +304,7 @@ function selectYear(year) {
 
 function startYear() {
   if (!owner() || !canWrite()) return;
-  const next = Math.max(calendarYear(), Number(yearsOf(book)[0]) + 1);
+  const next = Math.max(calendarYear(), Number(yearsOf(book)[0] || 0) + 1);
   const inputYear = input('number',next);
   inputYear.min = '1900';
   inputYear.max = '9999';
@@ -309,14 +313,14 @@ function startYear() {
     node('p','The new year starts with the client roster from the most recent earlier cycle. Set new dates and record progress independently.')
   ],values => {
     const year = Number(values.get('year'));
-    change(() => {
+    changeBook(() => {
       requireRule(owner(),'Only the Owner can start a work year.');
       requireRule(Number.isInteger(year) && year >= 1900 && year <= 9999,'Enter a four-digit work year.');
       requireRule(!book.cycles[year],'This work year already exists. Select it from the dropdown.');
       const prior = yearsOf(book).find(existing => Number(existing) < year);
       const roster = prior ? book.cycles[prior].clients : [];
       const createdAt = timestamp();
-      book.cycles[year] = {...emptyCycle(),clients:roster.map(({id,name,owner,createdBy}) =>
+      book.cycles[year] = {...emptyCycle(),startedAt:createdAt,clients:roster.map(({id,name,owner,createdBy}) =>
         ({id,name,owner,createdBy,createdAt,notes:''}))};
     },'Work year started.',String(year));
   },'Start year');
@@ -374,21 +378,31 @@ function heading(name, buttons = []) {
   row.append(node('h1', name), actions);
   view.append(row);
 }
-function change(update, message, nextYear = activeYear) {
+function change(update, message) {
+  const startedAt = book.cycles[activeYear]?.startedAt;
+  changeBook(() => {
+    const cycle = book.cycles[activeYear];
+    requireRule(cycle && cycle.startedAt === startedAt,'This work year changed. Select a work year and try again.');
+    update();
+    Object.assign(cycle,{clients:data.clients,entries:data.entries,events:data.events});
+  },message);
+}
+
+function changeBook(update, message, nextYear = activeYear) {
   // Reload before changing state so sequential edits from other tabs are preserved.
   book = store.read();
   data = readCycle();
   try {
     requireRule(canWrite(),user()?.level === 'Viewer' ? 'Viewers have read-only access.' : 'This account is inactive.');
     update();
-    book.cycles[activeYear] = {clients:data.clients,entries:data.entries,events:data.events};
     store.write(book);
   } catch (error) {
     book = store.read();
     data = readCycle();
     throw error;
   }
-  if (nextYear !== activeYear) selectYear(nextYear);
+  const availableYear = book.cycles[nextYear] ? nextYear : yearsOf(book)[0] || '';
+  if (availableYear !== activeYear) selectYear(availableYear);
   $('feedback').textContent = message;
   render();
 }
@@ -1074,7 +1088,7 @@ function exportCsv() {
   setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 function renderLog() {
-  const buttons = user().level === 'Viewer' ? [] : [button('Export CSV',exportCsv)];
+  const buttons = !activeYear || user().level === 'Viewer' ? [] : [button('Export CSV',exportCsv)];
   const hasEligibleClient = data.clients.some(client => !client.closure || (canLock() && canSetStatus('In progress')));
   if (canAddAction() && hasEligibleClient) buttons.push(button('Add action',() => actionForm(),true));
   heading('Process Log',buttons);
@@ -1186,7 +1200,8 @@ function renderLogTable() {
       node('div',record.comment || '—','muted process-comment'),logActionMenu(record,label)];
   });
   const panel = table(['Client','Latest stage','Status','Latest activity','Comments','Actions'],rows,
-    data.clients.length ? 'No actions match these filters.' : 'Add a client in Clients to start recording actions.',
+    !activeYear ? 'An Owner can start a work year.' :
+      data.clients.length ? 'No actions match these filters.' : 'Add a client in Clients to start recording actions.',
     index => {
       const record = records[index];
       if (record.entry) showEntryDetails(record.entry);
@@ -1196,7 +1211,7 @@ function renderLogTable() {
   view.lastElementChild.replaceChildren(panel);
 }
 function renderClients() {
-  heading('Clients',canWrite() ? [button('Add client',addClient,true)] : []);
+  heading('Clients',activeYear && canWrite() ? [button('Add client',addClient,true)] : []);
   const rows = data.clients.map(client => {
     const current = currentClientEntry(client);
     const latestStage = current?.stage;
@@ -1209,12 +1224,14 @@ function renderClients() {
     return [client.id,client.name,client.owner,latestStage ? badge(stages[latestStage - 1],'stage-' + latestStage) : 'Awaiting first action',
       badge(client.closure ? 'Closed' : 'Open'),formatPlanDate(client.workStart),formatPlanDate(client.deadline),client.notes,actions];
   });
-  view.append(table(['ID','Company','Client owner','Current stage','Status','Work start','Deadline','Notes','Actions'],rows,'No clients for ' + activeYear + '.'));
+  view.append(table(['ID','Company','Client owner','Current stage','Status','Work start','Deadline','Notes','Actions'],rows,
+    activeYear ? 'No clients for ' + activeYear + '.' : 'An Owner can start a work year.'));
 }
 function renderSummary() {
   heading('Summary');
   const dateFormat = new Intl.DateTimeFormat('en-GB',{day:'2-digit',month:'2-digit',year:'numeric'});
-  view.append(node('p','Work year ' + activeYear + ' · Report date ' + dateFormat.format(new Date()),'summary-intro muted'));
+  const reportDate = dateFormat.format(new Date());
+  view.append(node('p',activeYear ? 'Work year ' + activeYear + ' · Report date ' + reportDate : 'No work year selected','summary-intro muted'));
 
   const stageTotals = stages.map(() => ({actions:0,clients:0,violations:0}));
   const actionsByClient = new Map();
@@ -1316,10 +1333,34 @@ function renderSummary() {
   }
 }
 function renderEvents() {
-  heading('Admin Actions');
+  heading('Admin Actions',activeYear && owner() && canWrite() ?
+    [button('Delete work year ' + activeYear,() => deleteWorkYear(activeYear))] : []);
   view.append(table(['Recorded','Action','Client','Row ID','Account','Reason','Actions'],data.events.slice().reverse().map(event =>
     [displayTime(event.at),event.type,event.clientName || clientFor(event.client)?.name || event.client,event.entry || '',author(event.by),event.reason,
       button('Delete',() => deleteAdminAction(event))]),'No admin actions yet.'));
+  if (book.yearEvents?.length) {
+    view.append(node('h2','Work year deletions','heading'),table(['Work year','Recorded','Account','Reason'],
+      book.yearEvents.slice().reverse().map(event => [event.year,displayTime(event.at),author(event.by),event.reason]),''));
+  }
+}
+function deleteWorkYear(year) {
+  const cycle = book.cycles[year];
+  if (!owner() || !canWrite() || !cycle) return;
+  openForm('Delete work year ' + year,[
+    node('p','Permanently delete ' + year + ', including its ' + cycle.clients.length + ' client records, ' +
+      cycle.entries.length + ' process entries, work plans, and history?'),
+    field('Reason','reason',notes(),true),
+    field('Type ' + year + ' to confirm','confirmYear',input('text'),true)
+  ],values => changeBook(() => {
+    requireRule(owner(),'Only the Owner can delete a work year.');
+    const current = book.cycles[year];
+    requireRule(current && current.startedAt === cycle.startedAt,'This work year changed. Open the delete form again.');
+    requireRule(values.get('confirmYear').trim() === year,'Type ' + year + ' to confirm.');
+    const reason = values.get('reason').trim();
+    requireRule(reason.length >= 5,'Enter a reason of at least five characters.');
+    delete book.cycles[year];
+    (book.yearEvents ||= []).push({year,reason,by:user().id,at:timestamp()});
+  },'Work year ' + year + ' deleted.'),'Delete work year');
 }
 function deleteAdminAction(event) {
   if (!owner()) return;
@@ -1423,7 +1464,9 @@ function renderRoles() {
   ]),'No accounts.'));
 }
 function render() {
-  workYear.replaceChildren(...yearsOf(book).map(year => new Option(year,year)));
+  const years = yearsOf(book);
+  workYear.replaceChildren(...(years.length ? years.map(year => new Option(year,year)) : [new Option('No work years','')]));
+  workYear.disabled = !years.length;
   workYear.value = activeYear;
   $('start-year').hidden = !owner() || !canWrite();
   renderDeadlineReminders();
@@ -1449,8 +1492,10 @@ workYear.onchange = () => {
 $('start-year').onclick = startYear;
 window.addEventListener('storage',event => {
   if (event.key !== key) return;
+  const previous = book.cycles[activeYear];
   book = store.read();
-  if (!book.cycles[activeYear]) selectYear(yearsOf(book)[0]);
+  if (!book.cycles[activeYear]) selectYear(yearsOf(book)[0] || '');
+  else if (previous?.startedAt !== book.cycles[activeYear].startedAt) selectYear(activeYear);
   else data = readCycle();
   render();
 });

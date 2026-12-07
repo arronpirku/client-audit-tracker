@@ -35,6 +35,7 @@
 
 - Keep clients, work plans, process entries, closure, and administrative events scoped to the selected work year. Account permissions and client ID allocation span years. Deleting or editing a client within one year must leave other years intact.
 - The Owner starts a work year. Copy only client identity and ownership from the closest earlier year. Start without work notes, start dates, deadlines, stage durations, actions, approvals, locks, or closure.
+- Only an active Owner can delete the selected year from Admin Actions. Require the year and a reason, keep the deletion record outside the cycles, and switch to the latest remaining year or leave the year picker empty.
 - Stage timeframes are sequential calendar days starting on the planned work start date. Show a deadline reminder in the tracker for open clients starting two calendar days before their deadline.
 
 ## graphify
